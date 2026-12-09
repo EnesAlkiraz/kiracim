@@ -1,0 +1,52 @@
+{
+  "name": "kiracim",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kiracım — Mülk ve kira yönetimi monorepo",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "setup": "npm ci && npm run build --workspace=@kiracim/shared",
+    "prepare": "husky",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "test:unit": "vitest run",
+    "build": "npm run build --workspace=@kiracim/shared && npm run build --workspace=@kiracim/api",
+    "db:migrate": "npm run db:migrate --workspace=@kiracim/api",
+    "db:seed": "npm run db:seed --workspace=@kiracim/api",
+    "dev:api": "npm run dev --workspace=@kiracim/api",
+    "dev:mobile": "npm run start --workspace=@kiracim/mobile",
+    "audit:deps": "npm audit --audit-level=high",
+    "sbom": "cyclonedx-npm --output-format json --output-file sbom.json"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,mjs,json,md}": [
+      "prettier --write"
+    ],
+    "*.{ts,tsx}": [
+      "eslint --max-warnings=0"
+    ]
+  },
+  "devDependencies": {
+    "@cyclonedx/cyclonedx-npm": "^7.0.1",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.0",
+    "prettier": "^3.10.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}

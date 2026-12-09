@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "Kiracım",
+    "slug": "kiracim",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.kiracim.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.kiracim.app",
+      "allowBackup": false
+    },
+    "plugins": ["expo-secure-store"]
+  }
+}

@@ -1,0 +1,116 @@
+:root {
+  /* Typography */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-weight-regular: 400;
+  --font-weight-semibold: 600;
+
+  --text-title-lg-size: 22px;
+  --text-title-lg-lh: 28px;
+  --text-title-md-size: 17px;
+  --text-title-md-lh: 24px;
+  --text-body-size: 15px;
+  --text-body-lh: 22px;
+  --text-label-size: 14px;
+  --text-label-lh: 20px;
+  --text-caption-size: 12px;
+  --text-caption-lh: 16px;
+  --text-metric-size: 24px;
+  --text-metric-lh: 30px;
+
+  /* 4/8 Spacing Grid */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Radius */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* Touch & Layout */
+  --touch-min: 44px;
+  --btn-min-h: 48px;
+  --device-w: 390px;
+  --device-h: 820px;
+  --nav-h: 68px;
+  --border-w: 1px;
+
+  /* Motion */
+  --motion-fast: 150ms;
+  --motion-base: 220ms;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Light Theme Colors */
+  --color-bg-canvas: #F8FAFC;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-subtle: #F1F5F9;
+  --color-border-default: #CBD5E1;
+
+  --color-text-primary: #0F172A;
+  --color-text-secondary: #475569;
+  --color-text-muted: #526071;
+
+  --color-accent-primary: #0F766E;
+  --color-accent-on-primary: #FFFFFF;
+  --color-accent-soft: #E6F4F1;
+  --color-accent-on-soft: #115E59;
+
+  --color-status-success-fg: #166534;
+  --color-status-success-bg: #DCFCE7;
+  --color-status-warning-fg: #92400E;
+  --color-status-warning-bg: #FEF3C7;
+  --color-status-danger-fg: #B91C1C;
+  --color-status-danger-bg: #FEE2E2;
+  --color-status-info-fg: #1E40AF;
+  --color-status-info-bg: #DBEAFE;
+
+  --color-backdrop: rgba(15, 23, 42, 0.45);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+[data-theme="dark"] {
+  --color-bg-canvas: #0B1120;
+  --color-bg-surface: #111827;
+  --color-bg-subtle: #1E293B;
+  --color-border-default: #334155;
+
+  --color-text-primary: #F8FAFC;
+  --color-text-secondary: #CBD5E1;
+  --color-text-muted: #94A3B8;
+
+  --color-accent-primary: #2DD4BF;
+  --color-accent-on-primary: #042F2E;
+  --color-accent-soft: #134E4A;
+  --color-accent-on-soft: #99F6E4;
+
+  --color-status-success-fg: #86EFAC;
+  --color-status-success-bg: #14532D;
+  --color-status-warning-fg: #FDE68A;
+  --color-status-warning-bg: #451A03;
+  --color-status-danger-fg: #FCA5A5;
+  --color-status-danger-bg: #450A0A;
+  --color-status-info-fg: #93C5FD;
+  --color-status-info-bg: #1E3A8A;
+
+  --color-backdrop: rgba(2, 6, 23, 0.72);
+  --shadow-sm: none;
+  --shadow-md: 0 8px 24px rgba(2, 6, 23, 0.55);
+}
+
+[data-reduce-motion="true"] {
+  --motion-fast: 0ms;
+  --motion-base: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+  }
+}

@@ -1,0 +1,31 @@
+export const tr = {
+  appName: 'Kiracım',
+  tagline: 'Mülk ve kira yönetimi tek yerde',
+  auth: {
+    loginTitle: 'Giriş Yap',
+    registerTitle: 'Hesap Oluştur',
+    fullNameLabel: 'Ad Soyad',
+    fullNamePlaceholder: 'Örn. Ayşe Yılmaz',
+    emailLabel: 'E-posta',
+    emailPlaceholder: 'ornek@eposta.com',
+    passwordLabel: 'Parola',
+    passwordHint: 'En az 10 karakter, büyük/küçük harf ve rakam',
+    totpLabel: 'İki Adımlı Doğrulama Kodu (Varsa)',
+    totpPlaceholder: '6 haneli kod',
+    loginAction: 'Giriş Yap',
+    registerAction: 'Kayıt Ol',
+    switchToRegister: 'Hesabınız yok mu? Kayıt olun',
+    switchToLogin: 'Zaten hesabınız var mı? Giriş yapın',
+    logoutAction: 'Oturumu Kapat',
+    sessionActiveTitle: 'Oturum Açık',
+    activeSessionsTitle: 'Etkin Cihaz Oturumları',
+    currentDeviceBadge: 'Bu Cihaz',
+    revokeSessionAction: 'Oturumu Sonlandır',
+    securityNotice:
+      'Oturum belirteçleriniz yalnızca cihazınızın güvenli kasasında (Keychain / Keystore) saklanır.',
+    loading: 'İşleniyor...',
+    registerSuccess:
+      'Hesabınız oluşturuldu. Lütfen e-posta adresinize gönderilen doğrulama bağlantısını onaylayın.',
+    genericError: 'İşlem sırasında bir hata oluştu. Lütfen tekrar deneyin.',
+  },
+} as const;

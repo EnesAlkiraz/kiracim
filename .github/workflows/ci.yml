@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality-and-security:
+    name: Lint, Typecheck, Test, Build, Audit & Secret Scan
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: kiracim_admin
+          POSTGRES_PASSWORD: ci_local_admin_password_only
+          POSTGRES_DB: kiracim_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U kiracim_admin -d kiracim_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared and api packages
+        run: npm run build
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Prepare PostgreSQL RLS roles and run migrations
+        env:
+          DATABASE_MIGRATION_URL: postgresql://kiracim_admin:ci_local_admin_password_only@localhost:5432/kiracim_test
+        run: |
+          PGPASSWORD=ci_local_admin_password_only psql -h localhost -U kiracim_admin -d kiracim_test -c "CREATE ROLE kiracim_app WITH LOGIN PASSWORD 'ci_local_app_password_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;"
+          PGPASSWORD=ci_local_admin_password_only psql -h localhost -U kiracim_admin -d kiracim_test -c "GRANT CONNECT ON DATABASE kiracim_test TO kiracim_app; GRANT USAGE ON SCHEMA public TO kiracim_app;"
+          npm run db:migrate
+
+      - name: Run unit and integration tests
+        env:
+          TEST_DATABASE_URL: postgresql://kiracim_app:ci_local_app_password_only@localhost:5432/kiracim_test
+        run: npm test
+
+      - name: Dependency vulnerability audit
+        run: npm run audit:deps
+
+      - name: Generate CycloneDX SBOM
+        run: npm run sbom
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: sbom.json
+
+      - name: Local secret pattern scan
+        run: node scripts/secret-scan.mjs
+
+      - name: Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="tr" data-theme="light" data-reduce-motion="false">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kiracım — Faz 02 Tıklanabilir Prototip</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="proto-layout">
+    <aside class="proto-controls" aria-label="Prototip Denetimleri">
+      <h2>Kiracım Prototip</h2>
+      <p class="muted">Faz 02 kritik ekranlar, açık/koyu tema ve durum ekranları (sentetik veri).</p>
+
+      <div class="control-group">
+        <span class="control-label">Tema</span>
+        <div class="control-row">
+          <button class="chip active" data-ctrl-theme="light">Açık Tema</button>
+          <button class="chip" data-ctrl-theme="dark">Koyu Tema</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <span class="control-label">Kritik 6 Ekran</span>
+        <div class="control-row">
+          <button class="chip active" data-ctrl-screen="panel">Panel</button>
+          <button class="chip" data-ctrl-screen="properties">Mülk Listesi</button>
+          <button class="chip" data-ctrl-screen="property-detail">Mülk Detay</button>
+          <button class="chip" data-ctrl-screen="contract-upload">Sözleşme Yükle</button>
+          <button class="chip" data-ctrl-screen="increase-rule">Artış Kuralı</button>
+          <button class="chip" data-ctrl-screen="calendar">Takvim</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <span class="control-label">Durum Ekranları</span>
+        <div class="control-row">
+          <button class="chip active" data-ctrl-state="normal">Normal</button>
+          <button class="chip" data-ctrl-state="empty">Boş</button>
+          <button class="chip" data-ctrl-state="loading">Yükleniyor</button>
+          <button class="chip" data-ctrl-state="error">Hata</button>
+          <button class="chip" data-ctrl-state="offline">Çevrimdışı</button>
+          <button class="chip" data-ctrl-state="permission">İzin Reddi</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <span class="control-label">Erişilebilirlik ve Güvenlik</span>
+        <div class="control-row">
+          <button class="chip" data-action="toggle-reduce-motion">Hareketi Azalt</button>
+          <button class="chip" data-action="toggle-privacy-shield">App Switcher Gizle</button>
+          <button class="chip" data-action="reset-demo">Demo Sıfırla</button>
+        </div>
+      </div>
+    </aside>
+
+    <section class="device-frame" aria-label="Mobil Uygulama Önizlemesi">
+      <header class="app-header">
+        <h1 id="header-title" class="app-header-title">Panel</h1>
+        <button class="btn btn-ghost btn-sm" aria-label="Bildirim Merkezi" data-action="go" data-screen="notifications">Bildirimler</button>
+      </header>
+
+      <div id="offline-banner" class="offline-banner" hidden>
+        İnternet bağlantısı yok — son eşzamanlanan veriler gösteriliyor.
+      </div>
+
+      <div id="app-content" class="app-content"></div>
+
+      <nav class="bottom-nav" aria-label="Ana menü">
+        <button class="nav-btn" data-action="go" data-screen="panel" aria-label="Panel">Panel</button>
+        <button class="nav-btn" data-action="go" data-screen="properties" aria-label="Mülkler">Mülkler</button>
+        <button class="nav-btn" data-action="go" data-screen="calendar" aria-label="Takvim">Takvim</button>
+        <button class="nav-btn" data-action="go" data-screen="tenants" aria-label="Kiracılar">Kiracılar</button>
+        <button class="nav-btn" data-action="go" data-screen="settings" aria-label="Ayarlar">Ayarlar</button>
+      </nav>
+
+      <div id="overlay-root"></div>
+      <div id="toast-root"></div>
+    </section>
+  </main>
+
+  <script src="data.js"></script>
+  <script src="screens.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

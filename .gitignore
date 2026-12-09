@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Environment files (never commit real secrets)
+.env
+.env.*
+!.env.example
+
+# Build & generated outputs
+dist/
+build/
+coverage/
+.expo/
+.expo-shared/
+web-build/
+*.tsbuildinfo
+sbom.json
+sbom-*.json
+
+# Logs & OS
+logs/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Test / local runtime data
+tmp/
+.turbo/

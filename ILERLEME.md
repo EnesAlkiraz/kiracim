@@ -1,0 +1,27 @@
+# İlerleme
+
+Ajan: bu dosyayı oku, yalnızca istenen faz dosyasını aç. Bir faz bitince durumu güncelle.
+
+| Faz | Dosya                                                          | Bağımlılık | Durum              |
+| --- | -------------------------------------------------------------- | ---------- | ------------------ |
+| 01  | fazlar/FAZ-01-URUN-TANIMI-VE-MIMARI.md                         | —          | Tamamlandı         |
+| 02  | fazlar/FAZ-02-UX-UI-VE-DESIGN-SYSTEM.md                        | 01         | Doğrulama bekliyor |
+| 03  | fazlar/FAZ-03-ALTYAPI-VE-KIMLIK-DOGRULAMA.md                   | 01         | Başlamadı          |
+| 04  | fazlar/FAZ-04-MULK-KIRACI-VE-VERI-MODELI.md                    | 03         | Başlamadı          |
+| 05  | fazlar/FAZ-05-SOZLESME-PDF-VE-KIRA-KOSULLARI.md                | 04         | Başlamadı          |
+| 06  | fazlar/FAZ-06-KIRA-TAKVIMI-ARTIS-VE-HATIRLATICILAR.md          | 05         | Başlamadı          |
+| 07  | fazlar/FAZ-07-ANA-PANEL-RAPORLAR-VE-ARAMA.md                   | 06         | Başlamadı          |
+| 08  | fazlar/FAZ-08-MOBIL-DAYANIKLILIK-OFFLINE-VE-CIHAZ-GUVENLIGI.md | 04–07      | Başlamadı          |
+| 09  | fazlar/FAZ-09-GUVENLIK-PERFORMANS-UYUMLULUK-VE-YAYIN.md        | 01–08      | Başlamadı          |
+| 10  | fazlar/FAZ-10-YAYIN-SONRASI-IZLEME-VE-BAKIM.md                 | 09         | Başlamadı          |
+
+Durum değerleri: Başlamadı · Devam ediyor · Doğrulama bekliyor · Tamamlandı
+
+## Açık sorular / kararlar
+
+- `docs/kapsam.md` ve MVP dışı listesi kullanıcı tarafından onaylandı (2026-12-06); Faz 01 tamamlandı.
+- Hedef platform & stack onayı (`ADR-001`, `ADR-004`): React Native + Expo + TypeScript, Node.js (Fastify önerisi) + TypeScript, monorepo.
+- Hosting bölgesi & KVKK yurt dışı aktarım kararı: TR vs AB (ör. Frankfurt) veri merkezi ve KVKK uzman incelemesi.
+- PDF otomatik alan çıkarımı (AI/OCR) ve çevrimdışı yazma desteği: MVP'de ertelenip ertelenmeyeceği (Faz 05 / Faz 08 öncesi netleştirilecek).
+- İş modeli sınırları: ücretsiz katman kotası ve mağaza içi satın alma (IAP) zamanlaması.
+- Faz 02 doğrulaması: `docs/tasarim-sistemi.md` token/bileşen listesi onayı ve `docs/kullanilabilirlik-testi.md` üzerinden 3–5 hedef kullanıcıyla testin tamamlanması (veya gerekçeyle ertelenmesi).

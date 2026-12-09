@@ -1,0 +1,176 @@
+import type { ApiErrorResponse, LoginInput, RegisterInput } from '@kiracim/shared';
+import { clearLocalAuthData, loadTokens, saveTokens, type StoredTokens } from './secure-storage';
+
+export interface SessionSummary {
+  sessionId: string;
+  deviceName: string;
+  ipMasked: string | null;
+  lastUsedAt: string;
+  expiresAt: string;
+  createdAt: string;
+  isCurrent: boolean;
+}
+
+export interface AccountProfile {
+  userId: string;
+  accountId: string;
+  email: string;
+  fullName: string;
+  phone: string | null;
+  role: 'owner';
+  emailVerified: boolean;
+  totpEnabled: boolean;
+  accountStatus: string;
+}
+
+export class ApiClientError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiClientError';
+  }
+}
+
+const API_BASE_URL = process.env['EXPO_PUBLIC_API_URL'] ?? 'http://localhost:3000';
+
+async function parseError(res: Response): Promise<ApiClientError> {
+  try {
+    const raw: unknown = await res.json();
+    if (
+      typeof raw === 'object' &&
+      raw !== null &&
+      'error' in raw &&
+      typeof (raw as ApiErrorResponse).error?.code === 'string' &&
+      typeof (raw as ApiErrorResponse).error?.message === 'string'
+    ) {
+      const data = raw as ApiErrorResponse;
+      return new ApiClientError(res.status, data.error.code, data.error.message);
+    }
+  } catch {
+    // JSON ayrıştırma başarısız olursa genel hata dön
+  }
+  return new ApiClientError(res.status, 'INTERNAL_ERROR', 'Sunucu yanıtı okunamadı.');
+}
+
+async function requestJson<T>(path: string, init: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+  return (await res.json()) as T;
+}
+
+async function authorizedJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const tokens = await loadTokens();
+  if (!tokens) {
+    throw new ApiClientError(401, 'UNAUTHORIZED', 'Oturum bulunamadı.');
+  }
+
+  try {
+    return await requestJson<T>(path, {
+      ...init,
+      headers: {
+        ...(init.headers ?? {}),
+        Authorization: `Bearer ${tokens.accessToken}`,
+      },
+    });
+  } catch (err) {
+    if (err instanceof ApiClientError && err.status === 401) {
+      const refreshed = await refreshTokens(tokens.refreshToken);
+      return requestJson<T>(path, {
+        ...init,
+        headers: {
+          ...(init.headers ?? {}),
+          Authorization: `Bearer ${refreshed.accessToken}`,
+        },
+      });
+    }
+    throw err;
+  }
+}
+
+export async function registerAccount(input: RegisterInput): Promise<{
+  userId: string;
+  accountId: string;
+  emailVerificationRequired: boolean;
+}> {
+  return requestJson('/api/v1/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function loginAccount(input: LoginInput): Promise<StoredTokens> {
+  const res = await requestJson<{
+    accessToken: string;
+    refreshToken: string;
+  }>('/api/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  const tokens: StoredTokens = {
+    accessToken: res.accessToken,
+    refreshToken: res.refreshToken,
+  };
+  await saveTokens(tokens);
+  return tokens;
+}
+
+export async function refreshTokens(refreshToken: string): Promise<StoredTokens> {
+  try {
+    const res = await requestJson<{
+      accessToken: string;
+      refreshToken: string;
+    }>('/api/v1/auth/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken }),
+    });
+    const nextTokens: StoredTokens = {
+      accessToken: res.accessToken,
+      refreshToken: res.refreshToken,
+    };
+    await saveTokens(nextTokens);
+    return nextTokens;
+  } catch (err) {
+    await clearLocalAuthData();
+    throw err;
+  }
+}
+
+export async function logoutAccount(): Promise<void> {
+  const tokens = await loadTokens();
+  try {
+    if (tokens) {
+      await requestJson('/api/v1/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({ refreshToken: tokens.refreshToken }),
+      });
+    }
+  } finally {
+    await clearLocalAuthData();
+  }
+}
+
+export async function fetchProfile(): Promise<AccountProfile> {
+  return authorizedJson<AccountProfile>('/api/v1/account/me');
+}
+
+export async function fetchSessions(): Promise<SessionSummary[]> {
+  const data = await authorizedJson<{ sessions: SessionSummary[] }>('/api/v1/auth/sessions');
+  return data.sessions;
+}
+
+export async function revokeSession(sessionId: string): Promise<void> {
+  await authorizedJson(`/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+  });
+}

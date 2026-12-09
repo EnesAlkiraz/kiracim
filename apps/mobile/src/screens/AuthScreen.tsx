@@ -1,0 +1,398 @@
+import type React from 'react';
+import { useEffect, useState } from 'react';
+import {
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useColorScheme,
+  View,
+} from 'react-native';
+import { tr } from '../locales/tr';
+import {
+  ApiClientError,
+  fetchProfile,
+  fetchSessions,
+  loginAccount,
+  logoutAccount,
+  registerAccount,
+  revokeSession,
+  type AccountProfile,
+  type SessionSummary,
+} from '../services/api-client';
+import { loadTokens } from '../services/secure-storage';
+import {
+  borderWidth,
+  darkColors,
+  lightColors,
+  radius,
+  space,
+  touchTarget,
+  typography,
+} from '../theme/tokens';
+
+export function AuthScreen(): React.JSX.Element {
+  const scheme = useColorScheme();
+  const colors = scheme === 'dark' ? darkColors : lightColors;
+
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [profile, setProfile] = useState<AccountProfile | null>(null);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+
+  async function loadSessionState(): Promise<void> {
+    const stored = await loadTokens();
+    if (!stored) {
+      setProfile(null);
+      setSessions([]);
+      return;
+    }
+    try {
+      const [me, list] = await Promise.all([fetchProfile(), fetchSessions()]);
+      setProfile(me);
+      setSessions(list);
+    } catch {
+      setProfile(null);
+      setSessions([]);
+    }
+  }
+
+  useEffect(() => {
+    void loadSessionState();
+  }, []);
+
+  async function handleSubmit(): Promise<void> {
+    setLoading(true);
+    setErrorText(null);
+    setFeedback(null);
+    try {
+      if (mode === 'register') {
+        await registerAccount({ fullName, email, password });
+        setFeedback(tr.auth.registerSuccess);
+        setMode('login');
+      } else {
+        await loginAccount({
+          email,
+          password,
+          ...(totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
+        });
+        await loadSessionState();
+      }
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        setErrorText(err.message);
+      } else {
+        setErrorText(tr.auth.genericError);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLogout(): Promise<void> {
+    setLoading(true);
+    try {
+      await logoutAccount();
+      setProfile(null);
+      setSessions([]);
+      setPassword('');
+      setTotpCode('');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRevokeSession(sessionId: string): Promise<void> {
+    setLoading(true);
+    try {
+      await revokeSession(sessionId);
+      await loadSessionState();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]}>
+      <ScrollView contentContainerStyle={styles.container}>
+        <Text style={[typography.titleLg, { color: colors.textPrimary }]}>{tr.appName}</Text>
+        <Text style={[typography.body, styles.subtitle, { color: colors.textSecondary }]}>
+          {tr.tagline}
+        </Text>
+
+        {profile ? (
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+            ]}
+          >
+            <Text style={[typography.titleMd, { color: colors.textPrimary }]}>
+              {tr.auth.sessionActiveTitle}
+            </Text>
+            <Text style={[typography.body, { color: colors.textSecondary }]}>
+              {profile.fullName} ({profile.email})
+            </Text>
+
+            <Text style={[typography.label, styles.sectionTitle, { color: colors.textPrimary }]}>
+              {tr.auth.activeSessionsTitle}
+            </Text>
+            {sessions.map((item) => (
+              <View
+                key={item.sessionId}
+                style={[
+                  styles.sessionRow,
+                  { backgroundColor: colors.bgSubtle, borderColor: colors.borderDefault },
+                ]}
+              >
+                <View style={styles.sessionInfo}>
+                  <Text style={[typography.label, { color: colors.textPrimary }]}>
+                    {item.deviceName}
+                  </Text>
+                  <Text style={[typography.caption, { color: colors.textMuted }]}>
+                    {item.isCurrent ? tr.auth.currentDeviceBadge : (item.ipMasked ?? '')}
+                  </Text>
+                </View>
+                {!item.isCurrent ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => void handleRevokeSession(item.sessionId)}
+                    style={[styles.secondaryBtn, { borderColor: colors.borderDefault }]}
+                  >
+                    <Text style={[typography.label, { color: colors.statusDangerFg }]}>
+                      {tr.auth.revokeSessionAction}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={loading}
+              onPress={() => void handleLogout()}
+              style={[styles.primaryBtn, { backgroundColor: colors.accentPrimary }]}
+            >
+              <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+                {loading ? tr.auth.loading : tr.auth.logoutAction}
+              </Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+            ]}
+          >
+            <Text style={[typography.titleMd, { color: colors.textPrimary }]}>
+              {mode === 'login' ? tr.auth.loginTitle : tr.auth.registerTitle}
+            </Text>
+
+            {mode === 'register' ? (
+              <View style={styles.fieldGroup}>
+                <Text style={[typography.label, { color: colors.textPrimary }]}>
+                  {tr.auth.fullNameLabel}
+                </Text>
+                <TextInput
+                  value={fullName}
+                  onChangeText={setFullName}
+                  placeholder={tr.auth.fullNamePlaceholder}
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.bgSubtle,
+                      borderColor: colors.borderDefault,
+                      color: colors.textPrimary,
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
+
+            <View style={styles.fieldGroup}>
+              <Text style={[typography.label, { color: colors.textPrimary }]}>
+                {tr.auth.emailLabel}
+              </Text>
+              <TextInput
+                value={email}
+                onChangeText={setEmail}
+                autoCapitalize="none"
+                keyboardType="email-address"
+                placeholder={tr.auth.emailPlaceholder}
+                placeholderTextColor={colors.textMuted}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.bgSubtle,
+                    borderColor: colors.borderDefault,
+                    color: colors.textPrimary,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={[typography.label, { color: colors.textPrimary }]}>
+                {tr.auth.passwordLabel}
+              </Text>
+              <TextInput
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry
+                placeholder={tr.auth.passwordHint}
+                placeholderTextColor={colors.textMuted}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.bgSubtle,
+                    borderColor: colors.borderDefault,
+                    color: colors.textPrimary,
+                  },
+                ]}
+              />
+            </View>
+
+            {mode === 'login' ? (
+              <View style={styles.fieldGroup}>
+                <Text style={[typography.label, { color: colors.textPrimary }]}>
+                  {tr.auth.totpLabel}
+                </Text>
+                <TextInput
+                  value={totpCode}
+                  onChangeText={setTotpCode}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  placeholder={tr.auth.totpPlaceholder}
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.bgSubtle,
+                      borderColor: colors.borderDefault,
+                      color: colors.textPrimary,
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
+
+            {errorText ? (
+              <Text style={[typography.caption, { color: colors.statusDangerFg }]}>
+                {errorText}
+              </Text>
+            ) : null}
+            {feedback ? (
+              <Text style={[typography.caption, { color: colors.statusSuccessFg }]}>
+                {feedback}
+              </Text>
+            ) : null}
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={loading}
+              onPress={() => void handleSubmit()}
+              style={[styles.primaryBtn, { backgroundColor: colors.accentPrimary }]}
+            >
+              <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+                {loading
+                  ? tr.auth.loading
+                  : mode === 'login'
+                    ? tr.auth.loginAction
+                    : tr.auth.registerAction}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setMode(mode === 'login' ? 'register' : 'login')}
+              style={styles.linkBtn}
+            >
+              <Text style={[typography.label, { color: colors.accentPrimary }]}>
+                {mode === 'login' ? tr.auth.switchToRegister : tr.auth.switchToLogin}
+              </Text>
+            </Pressable>
+
+            <Text style={[typography.caption, { color: colors.textMuted }]}>
+              {tr.auth.securityNotice}
+            </Text>
+          </View>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+  },
+  container: {
+    padding: space[4],
+    gap: space[3],
+  },
+  subtitle: {
+    marginBottom: space[2],
+  },
+  card: {
+    borderRadius: radius.md,
+    borderWidth: borderWidth.hairline,
+    padding: space[4],
+    gap: space[3],
+  },
+  fieldGroup: {
+    gap: space[1],
+  },
+  input: {
+    minHeight: touchTarget.minHeight,
+    borderRadius: radius.sm,
+    borderWidth: borderWidth.hairline,
+    paddingHorizontal: space[3],
+    fontSize: typography.body.fontSize,
+  },
+  primaryBtn: {
+    minHeight: touchTarget.minHeight,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: space[4],
+  },
+  secondaryBtn: {
+    minHeight: touchTarget.minHeight,
+    borderRadius: radius.sm,
+    borderWidth: borderWidth.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: space[3],
+  },
+  linkBtn: {
+    minHeight: touchTarget.minHeight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionTitle: {
+    marginTop: space[2],
+  },
+  sessionRow: {
+    borderRadius: radius.sm,
+    borderWidth: borderWidth.hairline,
+    padding: space[3],
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space[2],
+  },
+  sessionInfo: {
+    flex: 1,
+    gap: space[1],
+  },
+});
