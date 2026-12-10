@@ -1,4 +1,4 @@
-# KİRACIM — Proje Yol Haritası (v2)
+# KİRACIM — Projesi
 
 Kiracım; birden fazla konut ve ticari mülkü, kiracıları, kira bedellerini, sözleşme PDF'lerini ve sözleşmeye bağlı hatırlatmaları (ör. "6 ayda bir +5.000 ₺ artış") tek panelden yönetmek için tasarlanan, mobil öncelikli bir uygulamadır.
 
