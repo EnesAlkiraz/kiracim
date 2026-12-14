@@ -23,9 +23,11 @@
     "build": "npm run build --workspace=@kiracim/shared && npm run build --workspace=@kiracim/api",
     "db:migrate": "npm run db:migrate --workspace=@kiracim/api",
     "db:seed": "npm run db:seed --workspace=@kiracim/api",
+    "dev": "node scripts/dev-up.mjs",
     "dev:api": "npm run dev --workspace=@kiracim/api",
     "dev:mobile": "npm run start --workspace=@kiracim/mobile",
     "audit:deps": "npm audit --audit-level=high",
+    "secret-scan": "node scripts/secret-scan.mjs",
     "sbom": "cyclonedx-npm --output-format json --output-file sbom.json"
   },
   "lint-staged": {

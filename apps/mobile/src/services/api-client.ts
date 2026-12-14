@@ -34,11 +34,17 @@ export class ApiClientError extends Error {
   }
 }
 
-const API_BASE_URL = process.env['EXPO_PUBLIC_API_URL'] ?? 'http://localhost:3000';
+function getApiBaseUrl(): string {
+  const proc = process as { env?: Record<string, string | undefined> };
+  const url = proc.env?.['EXPO_PUBLIC_API_URL'];
+  return typeof url === 'string' && url.length > 0 ? url : 'http://localhost:3000';
+}
+
+const API_BASE_URL = getApiBaseUrl();
 
 async function parseError(res: Response): Promise<ApiClientError> {
   try {
-    const raw: unknown = await res.json();
+    const raw = (await res.json()) as unknown;
     if (
       typeof raw === 'object' &&
       raw !== null &&

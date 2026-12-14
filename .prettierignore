@@ -1,0 +1,12 @@
+node_modules/
+dist/
+build/
+.expo/
+coverage/
+docs/
+fazlar/
+README.md
+ILERLEME.md
+AGENTS.md
+package-lock.json
+sbom.json

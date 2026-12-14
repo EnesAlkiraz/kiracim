@@ -116,19 +116,19 @@ export interface AuthRepository {
     tokenHash: string,
     purpose: 'email_verify' | 'password_reset',
   ): Promise<VerificationTokenRecord | null>;
-  markEmailVerified(accountId: string, userId: string, tokenId: string): Promise<void>;
+  markEmailVerified(accountId: string, userId: string, tokenId: string): Promise<boolean>;
   updatePasswordAndConsumeToken(
     accountId: string,
     userId: string,
     tokenId: string,
     passwordHash: string,
-  ): Promise<void>;
+  ): Promise<boolean>;
   updatePasswordAndConsumeRecoveryCode(
     accountId: string,
     userId: string,
     passwordHash: string,
-    remainingHashes: string[],
-  ): Promise<void>;
+    consumedCodeHash: string,
+  ): Promise<boolean>;
   createSession(input: CreateSessionInput): Promise<{ sessionId: string }>;
   lookupSessionByRefreshHash(tokenHash: string): Promise<RefreshLookupRecord | null>;
   rotateSession(input: {
@@ -141,7 +141,7 @@ export interface AuthRepository {
     ipMasked: string | null;
     userAgent: string | null;
     expiresAt: Date;
-  }): Promise<{ sessionId: string }>;
+  }): Promise<{ sessionId: string } | null>;
   revokeSessionFamily(accountId: string, familyId: string, reason: string): Promise<void>;
   revokeAllUserSessions(accountId: string, userId: string, reason: string): Promise<void>;
   revokeSessionById(

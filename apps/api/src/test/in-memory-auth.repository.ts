@@ -157,15 +157,22 @@ export class InMemoryAuthRepository implements AuthRepository {
     return null;
   }
 
-  async markEmailVerified(accountId: string, userId: string, tokenId: string): Promise<void> {
+  async markEmailVerified(accountId: string, userId: string, tokenId: string): Promise<boolean> {
     const token = this.verificationTokens.get(tokenId);
-    if (token && token.accountId === accountId) {
-      token.usedAt = new Date();
+    if (
+      !token ||
+      token.accountId !== accountId ||
+      token.usedAt !== null ||
+      token.expiresAt <= new Date()
+    ) {
+      return false;
     }
+    token.usedAt = new Date();
     const user = this.users.get(userId);
     if (user && user.accountId === accountId && !user.emailVerifiedAt) {
       user.emailVerifiedAt = new Date();
     }
+    return true;
   }
 
   async updatePasswordAndConsumeToken(
@@ -173,11 +180,17 @@ export class InMemoryAuthRepository implements AuthRepository {
     userId: string,
     tokenId: string,
     passwordHash: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const token = this.verificationTokens.get(tokenId);
-    if (token && token.accountId === accountId) {
-      token.usedAt = new Date();
+    if (
+      !token ||
+      token.accountId !== accountId ||
+      token.usedAt !== null ||
+      token.expiresAt <= new Date()
+    ) {
+      return false;
     }
+    token.usedAt = new Date();
     const user = this.users.get(userId);
     if (user && user.accountId === accountId) {
       user.passwordHash = passwordHash;
@@ -185,22 +198,29 @@ export class InMemoryAuthRepository implements AuthRepository {
       user.lockedUntil = null;
     }
     await this.revokeAllUserSessions(accountId, userId, 'password_reset');
+    return true;
   }
 
   async updatePasswordAndConsumeRecoveryCode(
     accountId: string,
     userId: string,
     passwordHash: string,
-    remainingHashes: string[],
-  ): Promise<void> {
+    consumedCodeHash: string,
+  ): Promise<boolean> {
     const user = this.users.get(userId);
-    if (user && user.accountId === accountId) {
-      user.passwordHash = passwordHash;
-      user.recoveryCodesHash = [...remainingHashes];
-      user.failedLoginAttempts = 0;
-      user.lockedUntil = null;
+    if (
+      !user ||
+      user.accountId !== accountId ||
+      !user.recoveryCodesHash.includes(consumedCodeHash)
+    ) {
+      return false;
     }
+    user.passwordHash = passwordHash;
+    user.recoveryCodesHash = user.recoveryCodesHash.filter((hash) => hash !== consumedCodeHash);
+    user.failedLoginAttempts = 0;
+    user.lockedUntil = null;
     await this.revokeAllUserSessions(accountId, userId, 'account_recovery');
+    return true;
   }
 
   async createSession(input: CreateSessionInput): Promise<{ sessionId: string }> {
@@ -258,12 +278,18 @@ export class InMemoryAuthRepository implements AuthRepository {
     ipMasked: string | null;
     userAgent: string | null;
     expiresAt: Date;
-  }): Promise<{ sessionId: string }> {
+  }): Promise<{ sessionId: string } | null> {
     const old = this.sessions.get(input.oldSessionId);
-    if (old && old.accountId === input.accountId) {
-      old.rotatedAt = new Date();
-      old.lastUsedAt = new Date();
+    if (
+      !old ||
+      old.accountId !== input.accountId ||
+      old.rotatedAt !== null ||
+      old.revokedAt !== null
+    ) {
+      return null;
     }
+    old.rotatedAt = new Date();
+    old.lastUsedAt = new Date();
     return this.createSession({
       accountId: input.accountId,
       userId: input.userId,

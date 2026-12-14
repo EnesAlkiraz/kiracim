@@ -6,7 +6,7 @@ Ajan: bu dosyayı oku, yalnızca istenen faz dosyasını aç. Bir faz bitince du
 | --- | -------------------------------------------------------------- | ---------- | ------------------ |
 | 01  | fazlar/FAZ-01-URUN-TANIMI-VE-MIMARI.md                         | —          | Tamamlandı         |
 | 02  | fazlar/FAZ-02-UX-UI-VE-DESIGN-SYSTEM.md                        | 01         | Doğrulama bekliyor |
-| 03  | fazlar/FAZ-03-ALTYAPI-VE-KIMLIK-DOGRULAMA.md                   | 01         | Başlamadı          |
+| 03  | fazlar/FAZ-03-ALTYAPI-VE-KIMLIK-DOGRULAMA.md                   | 01         | Doğrulama bekliyor |
 | 04  | fazlar/FAZ-04-MULK-KIRACI-VE-VERI-MODELI.md                    | 03         | Başlamadı          |
 | 05  | fazlar/FAZ-05-SOZLESME-PDF-VE-KIRA-KOSULLARI.md                | 04         | Başlamadı          |
 | 06  | fazlar/FAZ-06-KIRA-TAKVIMI-ARTIS-VE-HATIRLATICILAR.md          | 05         | Başlamadı          |
@@ -25,3 +25,4 @@ Durum değerleri: Başlamadı · Devam ediyor · Doğrulama bekliyor · Tamamlan
 - PDF otomatik alan çıkarımı (AI/OCR) ve çevrimdışı yazma desteği: MVP'de ertelenip ertelenmeyeceği (Faz 05 / Faz 08 öncesi netleştirilecek).
 - İş modeli sınırları: ücretsiz katman kotası ve mağaza içi satın alma (IAP) zamanlaması.
 - Faz 02 doğrulaması: `docs/tasarim-sistemi.md` token/bileşen listesi onayı ve `docs/kullanilabilirlik-testi.md` üzerinden 3–5 hedef kullanıcıyla testin tamamlanması (veya gerekçeyle ertelenmesi).
+- Faz 03 doğrulaması: Docker/PostgreSQL kurulu ortamda `npm run dev` ile tek komutla başlatma, `db:migrate` / `db:seed`, `pg-rls.integration.test.ts` (RLS) ve GitHub Actions CI + `main` dal koruma kurallarının doğrulanması.

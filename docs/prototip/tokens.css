@@ -1,6 +1,6 @@
 :root {
   /* Typography */
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-weight-regular: 400;
   --font-weight-semibold: 600;
 
@@ -46,64 +46,64 @@
   --motion-ease: cubic-bezier(0.2, 0, 0, 1);
 
   /* Light Theme Colors */
-  --color-bg-canvas: #F8FAFC;
-  --color-bg-surface: #FFFFFF;
-  --color-bg-subtle: #F1F5F9;
-  --color-border-default: #CBD5E1;
+  --color-bg-canvas: #f8fafc;
+  --color-bg-surface: #ffffff;
+  --color-bg-subtle: #f1f5f9;
+  --color-border-default: #cbd5e1;
 
-  --color-text-primary: #0F172A;
+  --color-text-primary: #0f172a;
   --color-text-secondary: #475569;
   --color-text-muted: #526071;
 
-  --color-accent-primary: #0F766E;
-  --color-accent-on-primary: #FFFFFF;
-  --color-accent-soft: #E6F4F1;
-  --color-accent-on-soft: #115E59;
+  --color-accent-primary: #0f766e;
+  --color-accent-on-primary: #ffffff;
+  --color-accent-soft: #e6f4f1;
+  --color-accent-on-soft: #115e59;
 
   --color-status-success-fg: #166534;
-  --color-status-success-bg: #DCFCE7;
-  --color-status-warning-fg: #92400E;
-  --color-status-warning-bg: #FEF3C7;
-  --color-status-danger-fg: #B91C1C;
-  --color-status-danger-bg: #FEE2E2;
-  --color-status-info-fg: #1E40AF;
-  --color-status-info-bg: #DBEAFE;
+  --color-status-success-bg: #dcfce7;
+  --color-status-warning-fg: #92400e;
+  --color-status-warning-bg: #fef3c7;
+  --color-status-danger-fg: #b91c1c;
+  --color-status-danger-bg: #fee2e2;
+  --color-status-info-fg: #1e40af;
+  --color-status-info-bg: #dbeafe;
 
   --color-backdrop: rgba(15, 23, 42, 0.45);
   --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08);
   --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.14);
 }
 
-[data-theme="dark"] {
-  --color-bg-canvas: #0B1120;
+[data-theme='dark'] {
+  --color-bg-canvas: #0b1120;
   --color-bg-surface: #111827;
-  --color-bg-subtle: #1E293B;
+  --color-bg-subtle: #1e293b;
   --color-border-default: #334155;
 
-  --color-text-primary: #F8FAFC;
-  --color-text-secondary: #CBD5E1;
-  --color-text-muted: #94A3B8;
+  --color-text-primary: #f8fafc;
+  --color-text-secondary: #cbd5e1;
+  --color-text-muted: #94a3b8;
 
-  --color-accent-primary: #2DD4BF;
-  --color-accent-on-primary: #042F2E;
-  --color-accent-soft: #134E4A;
-  --color-accent-on-soft: #99F6E4;
+  --color-accent-primary: #2dd4bf;
+  --color-accent-on-primary: #042f2e;
+  --color-accent-soft: #134e4a;
+  --color-accent-on-soft: #99f6e4;
 
-  --color-status-success-fg: #86EFAC;
-  --color-status-success-bg: #14532D;
-  --color-status-warning-fg: #FDE68A;
-  --color-status-warning-bg: #451A03;
-  --color-status-danger-fg: #FCA5A5;
-  --color-status-danger-bg: #450A0A;
-  --color-status-info-fg: #93C5FD;
-  --color-status-info-bg: #1E3A8A;
+  --color-status-success-fg: #86efac;
+  --color-status-success-bg: #14532d;
+  --color-status-warning-fg: #fde68a;
+  --color-status-warning-bg: #451a03;
+  --color-status-danger-fg: #fca5a5;
+  --color-status-danger-bg: #450a0a;
+  --color-status-info-fg: #93c5fd;
+  --color-status-info-bg: #1e3a8a;
 
   --color-backdrop: rgba(2, 6, 23, 0.72);
   --shadow-sm: none;
   --shadow-md: 0 8px 24px rgba(2, 6, 23, 0.55);
 }
 
-[data-reduce-motion="true"] {
+[data-reduce-motion='true'] {
   --motion-fast: 0ms;
   --motion-base: 0ms;
 }

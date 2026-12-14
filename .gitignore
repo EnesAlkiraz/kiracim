@@ -17,6 +17,7 @@ web-build/
 *.tsbuildinfo
 sbom.json
 sbom-*.json
+openapi.json
 
 # Logs & OS
 logs/

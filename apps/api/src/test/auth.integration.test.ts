@@ -332,4 +332,199 @@ describe('Kiracım API — Altyapı ve Kimlik Doğrulama Güvenlik Testleri', ()
     });
     expect(reuseCode.statusCode).toBe(401);
   });
+
+  it('e-posta doğrulama zorunluluğu, yeniden gönderim ve tek kullanımlık belirteç çalışır', async () => {
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/register',
+      payload: {
+        email: 'dogrulama@ornek.invalid',
+        fullName: 'Doğrulama Test',
+        password: 'GucluParola2026!Verify',
+      },
+    });
+    expect(reg.statusCode).toBe(201);
+
+    // Doğrulamadan giriş yapılamaz
+    const loginBefore = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'dogrulama@ornek.invalid', password: 'GucluParola2026!Verify' },
+    });
+    expect(loginBefore.statusCode).toBe(403);
+    expect(loginBefore.json<{ error: { code: string } }>().error.code).toBe('EMAIL_NOT_VERIFIED');
+
+    // Yeniden doğrulama gönderimi çalışır
+    const resend = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/resend-verification',
+      payload: { email: 'dogrulama@ornek.invalid' },
+    });
+    expect(resend.statusCode).toBe(200);
+
+    const latestMail = [...mailer.sent]
+      .reverse()
+      .find((m) => m.to === 'dogrulama@ornek.invalid' && m.purpose === 'email_verify');
+    expect(latestMail).toBeDefined();
+
+    const verify1 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/verify-email',
+      payload: { token: latestMail!.token },
+    });
+    expect(verify1.statusCode).toBe(200);
+
+    // Aynı doğrulama belirteci ikinci kez kullanılamaz
+    const verify2 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/verify-email',
+      payload: { token: latestMail!.token },
+    });
+    expect(verify2.statusCode).toBe(401);
+  });
+
+  it('parola sıfırlama, oturum listeleme, çıkış ve TOTP devre dışı bırakma çalışır', async () => {
+    const user = await registerAndLogin(app, mailer, 'reset@ornek.invalid', 'Reset Kullanıcı');
+
+    // Oturum listesi mevcut cihazı döner
+    const sessionsRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/sessions',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+    });
+    expect(sessionsRes.statusCode).toBe(200);
+    const sessionsBody = sessionsRes.json<{
+      sessions: Array<{ sessionId: string; isCurrent: boolean }>;
+    }>();
+    expect(sessionsBody.sessions).toHaveLength(1);
+    expect(sessionsBody.sessions[0]?.isCurrent).toBe(true);
+
+    // Parola sıfırlama isteği ve onayı
+    const resetReq = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/password-reset/request',
+      payload: { email: 'reset@ornek.invalid' },
+    });
+    expect(resetReq.statusCode).toBe(200);
+
+    const resetMail = [...mailer.sent]
+      .reverse()
+      .find((m) => m.to === 'reset@ornek.invalid' && m.purpose === 'password_reset');
+    expect(resetMail).toBeDefined();
+
+    const resetConfirm = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/password-reset/confirm',
+      payload: {
+        token: resetMail!.token,
+        newPassword: 'SifirlanmisParola2026!1',
+      },
+    });
+    expect(resetConfirm.statusCode).toBe(200);
+
+    // Eski oturum iptal edilmiş olmalı
+    const oldMe = await app.inject({
+      method: 'GET',
+      url: '/api/v1/account/me',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+    });
+    expect(oldMe.statusCode).toBe(401);
+
+    // Aynı sıfırlama belirteci tekrar kullanılamaz
+    const resetReuse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/password-reset/confirm',
+      payload: {
+        token: resetMail!.token,
+        newPassword: 'BaskaParola2026!2',
+      },
+    });
+    expect(resetReuse.statusCode).toBe(401);
+
+    // Yeni parolayla giriş + TOTP kurulumu + etkinken tekrar kurulumun engellenmesi + devre dışı bırakma
+    const loginNew = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'reset@ornek.invalid', password: 'SifirlanmisParola2026!1' },
+    });
+    expect(loginNew.statusCode).toBe(200);
+    const { accessToken, refreshToken } = loginNew.json<{
+      accessToken: string;
+      refreshToken: string;
+    }>();
+
+    const setup1 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/totp/setup',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    expect(setup1.statusCode).toBe(200);
+    const { manualSecret } = setup1.json<{ manualSecret: string }>();
+
+    const totp = new OTPAuth.TOTP({
+      issuer: 'Kiracim',
+      label: 'reset@ornek.invalid',
+      algorithm: 'SHA1',
+      digits: 6,
+      period: 30,
+      secret: OTPAuth.Secret.fromBase32(manualSecret),
+    });
+
+    const enableMfa = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/totp/verify',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { code: totp.generate() },
+    });
+    expect(enableMfa.statusCode).toBe(200);
+
+    const setupConflict = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/totp/setup',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    expect(setupConflict.statusCode).toBe(409);
+
+    const disableMfa = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/totp/disable',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { password: 'SifirlanmisParola2026!1', code: totp.generate() },
+    });
+    expect(disableMfa.statusCode).toBe(200);
+
+    // Çıkış oturumu sonlandırır
+    const logoutRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/logout',
+      payload: { refreshToken },
+    });
+    expect(logoutRes.statusCode).toBe(200);
+
+    const meAfterLogout = await app.inject({
+      method: 'GET',
+      url: '/api/v1/account/me',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    expect(meAfterLogout.statusCode).toBe(401);
+  });
+
+  it('kimlik doğrulama uç noktalarında rate limit (429) uygular', async () => {
+    for (let i = 0; i < 10; i += 1) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/password-reset/request',
+        payload: { email: `ratelimit-${i}@ornek.invalid` },
+      });
+      expect(res.statusCode).toBe(200);
+    }
+
+    const blocked = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/password-reset/request',
+      payload: { email: 'ratelimit-11@ornek.invalid' },
+    });
+    expect(blocked.statusCode).toBe(429);
+    expect(blocked.json<{ error: { code: string } }>().error.code).toBe('RATE_LIMITED');
+  });
 });

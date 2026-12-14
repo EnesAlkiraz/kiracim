@@ -24,6 +24,10 @@ export const tr = {
     securityNotice:
       'Oturum belirteçleriniz yalnızca cihazınızın güvenli kasasında (Keychain / Keystore) saklanır.',
     loading: 'İşleniyor...',
+    checkingSession: 'Oturum durumu kontrol ediliyor...',
+    emptySessions: 'Etkin cihaz oturumu bulunmuyor.',
+    sessionLoadError: 'Oturum bilgileri alınamadı. Bağlantınızı kontrol edip tekrar deneyin.',
+    retryAction: 'Tekrar Dene',
     registerSuccess:
       'Hesabınız oluşturuldu. Lütfen e-posta adresinize gönderilen doğrulama bağlantısını onaylayın.',
     genericError: 'İşlem sırasında bir hata oluştu. Lütfen tekrar deneyin.',

@@ -129,11 +129,18 @@ export class AuthService {
       );
     }
 
-    await this.repo.markEmailVerified(
+    const verified = await this.repo.markEmailVerified(
       tokenRecord.accountId,
       tokenRecord.userId,
       tokenRecord.tokenId,
     );
+    if (!verified) {
+      throw new AppError(
+        ERROR_CODES.UNAUTHORIZED,
+        401,
+        'Doğrulama bağlantısı geçersiz veya süresi dolmuş.',
+      );
+    }
     await this.repo.appendAuditEvent({
       accountId: tokenRecord.accountId,
       actorUserId: tokenRecord.userId,
@@ -281,19 +288,12 @@ export class AuthService {
 
     // Döngülü refresh token yeniden kullanım tespiti (Reuse Detection)
     if (lookup.rotatedAt !== null || lookup.revokedAt !== null) {
-      await this.repo.revokeSessionFamily(
+      await this.handleRefreshReuse(
         lookup.accountId,
+        lookup.userId,
         lookup.familyId,
-        'refresh_token_reuse_detected',
+        ctx.correlationId,
       );
-      await this.repo.appendAuditEvent({
-        accountId: lookup.accountId,
-        actorUserId: lookup.userId,
-        eventType: 'token_reuse_detected',
-        correlationId: ctx.correlationId,
-        metadata: { familyId: lookup.familyId },
-      });
-      throw new AppError(ERROR_CODES.TOKEN_REUSE_DETECTED, 401);
     }
 
     if (lookup.expiresAt <= new Date() || lookup.accountStatus !== 'active') {
@@ -306,7 +306,7 @@ export class AuthService {
       Date.now() + this.config.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000,
     );
 
-    const { sessionId } = await this.repo.rotateSession({
+    const rotated = await this.repo.rotateSession({
       accountId: lookup.accountId,
       oldSessionId: lookup.sessionId,
       userId: lookup.userId,
@@ -317,6 +317,15 @@ export class AuthService {
       userAgent: ctx.userAgent ? ctx.userAgent.slice(0, 200) : null,
       expiresAt: refreshExpiresAt,
     });
+    if (!rotated) {
+      return this.handleRefreshReuse(
+        lookup.accountId,
+        lookup.userId,
+        lookup.familyId,
+        ctx.correlationId,
+      );
+    }
+    const { sessionId } = rotated;
 
     const accessToken = await signAccessToken(
       {
@@ -437,12 +446,15 @@ export class AuthService {
     this.assertPasswordPolicy(input.newPassword, user?.email);
 
     const passwordHash = await hashPassword(input.newPassword);
-    await this.repo.updatePasswordAndConsumeToken(
+    const updated = await this.repo.updatePasswordAndConsumeToken(
       tokenRecord.accountId,
       tokenRecord.userId,
       tokenRecord.tokenId,
       passwordHash,
     );
+    if (!updated) {
+      throw new AppError(ERROR_CODES.UNAUTHORIZED, 401, 'Parola sıfırlama bağlantısı geçersiz.');
+    }
 
     await this.repo.appendAuditEvent({
       accountId: tokenRecord.accountId,
@@ -465,15 +477,17 @@ export class AuthService {
     }
 
     this.assertPasswordPolicy(input.newPassword, user.email);
-    const remaining = user.recoveryCodesHash.filter((_, i) => i !== idx);
     const passwordHash = await hashPassword(input.newPassword);
 
-    await this.repo.updatePasswordAndConsumeRecoveryCode(
+    const recovered = await this.repo.updatePasswordAndConsumeRecoveryCode(
       user.accountId,
       user.userId,
       passwordHash,
-      remaining,
+      codeHash,
     );
+    if (!recovered) {
+      throw new AppError(ERROR_CODES.UNAUTHORIZED, 401, 'Kurtarma kodu geçersiz.');
+    }
 
     await this.repo.appendAuditEvent({
       accountId: user.accountId,
@@ -487,6 +501,13 @@ export class AuthService {
     const user = await this.repo.lookupUserById(accountId, userId);
     if (!user) {
       throw new AppError(ERROR_CODES.NOT_FOUND, 404);
+    }
+    if (user.totpEnabled) {
+      throw new AppError(
+        ERROR_CODES.CONFLICT,
+        409,
+        'İki adımlı doğrulama zaten etkin. Değiştirmek için önce mevcut ayarı devre dışı bırakın.',
+      );
     }
 
     const totp = new OTPAuth.TOTP({
@@ -634,6 +655,23 @@ export class AuthService {
       status: 'pending_deletion',
       scheduledFor: scheduledFor.toISOString(),
     };
+  }
+
+  private async handleRefreshReuse(
+    accountId: string,
+    userId: string,
+    familyId: string,
+    correlationId: string,
+  ): Promise<never> {
+    await this.repo.revokeSessionFamily(accountId, familyId, 'refresh_token_reuse_detected');
+    await this.repo.appendAuditEvent({
+      accountId,
+      actorUserId: userId,
+      eventType: 'token_reuse_detected',
+      correlationId,
+      metadata: { familyId },
+    });
+    throw new AppError(ERROR_CODES.TOKEN_REUSE_DETECTED, 401);
   }
 
   private assertPasswordPolicy(password: string, email?: string): void {

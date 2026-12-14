@@ -54,7 +54,8 @@ export const PASSWORD_MAX_LENGTH = 128;
 
 export function validatePasswordPolicy(password: string, email?: string): PasswordValidationResult {
   const reasons: PasswordFailureReason[] = [];
-  const normalized = password.toLocaleLowerCase('tr-TR');
+  const lowerAscii = password.toLowerCase();
+  const lowerTr = password.toLocaleLowerCase('tr-TR');
 
   if (password.length < PASSWORD_MIN_LENGTH) {
     reasons.push('TOO_SHORT');
@@ -71,12 +72,16 @@ export function validatePasswordPolicy(password: string, email?: string): Passwo
   if (!/[0-9]/.test(password)) {
     reasons.push('MISSING_DIGIT');
   }
-  if (COMMON_BREACHED_PASSWORDS.has(normalized) || /^(.)\1+$/.test(password)) {
+  if (
+    COMMON_BREACHED_PASSWORDS.has(lowerAscii) ||
+    COMMON_BREACHED_PASSWORDS.has(lowerTr) ||
+    /^(.)\1+$/.test(password)
+  ) {
     reasons.push('COMMON_OR_BREACHED');
   }
   if (email) {
     const localPart = email.split('@')[0]?.toLocaleLowerCase('tr-TR') ?? '';
-    if (localPart.length >= 3 && normalized.includes(localPart)) {
+    if (localPart.length >= 3 && (lowerTr.includes(localPart) || lowerAscii.includes(localPart))) {
       reasons.push('CONTAINS_EMAIL');
     }
   }

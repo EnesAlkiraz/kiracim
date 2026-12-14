@@ -28,3 +28,7 @@ export const TR_PASSWORD_REASON_MESSAGES: Record<PasswordFailureReason, string> 
   COMMON_OR_BREACHED: 'Bu parola çok yaygın veya daha önce sızmış parolalar arasında.',
   CONTAINS_EMAIL: 'Parola e-posta adresinizin kullanıcı adını içeremez.',
 };
+
+export const TR_VALIDATION_MESSAGES = {
+  DELETE_CONFIRMATION_REQUIRED: 'Onay metni "HESABIMI SİL" olmalıdır.',
+} as const;

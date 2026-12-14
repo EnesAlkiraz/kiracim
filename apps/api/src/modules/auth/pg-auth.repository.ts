@@ -202,18 +202,25 @@ export class PgAuthRepository implements AuthRepository {
     };
   }
 
-  async markEmailVerified(accountId: string, userId: string, tokenId: string): Promise<void> {
-    await withAccountContext(this.pool, accountId, async (client) => {
-      await client.query(
-        `UPDATE verification_tokens SET used_at = now() WHERE id = $1 AND account_id = $2`,
+  async markEmailVerified(accountId: string, userId: string, tokenId: string): Promise<boolean> {
+    return withAccountContext(this.pool, accountId, async (client) => {
+      const consumed = await client.query<{ id: string }>(
+        `UPDATE verification_tokens
+         SET used_at = now()
+         WHERE id = $1 AND account_id = $2 AND used_at IS NULL AND expires_at > now()
+         RETURNING id`,
         [tokenId, accountId],
       );
+      if ((consumed.rowCount ?? 0) === 0) {
+        return false;
+      }
       await client.query(
         `UPDATE users
          SET email_verified_at = COALESCE(email_verified_at, now()), updated_at = now()
          WHERE id = $1 AND account_id = $2`,
         [userId, accountId],
       );
+      return true;
     });
   }
 
@@ -222,12 +229,18 @@ export class PgAuthRepository implements AuthRepository {
     userId: string,
     tokenId: string,
     passwordHash: string,
-  ): Promise<void> {
-    await withAccountContext(this.pool, accountId, async (client) => {
-      await client.query(
-        `UPDATE verification_tokens SET used_at = now() WHERE id = $1 AND account_id = $2`,
+  ): Promise<boolean> {
+    return withAccountContext(this.pool, accountId, async (client) => {
+      const consumed = await client.query<{ id: string }>(
+        `UPDATE verification_tokens
+         SET used_at = now()
+         WHERE id = $1 AND account_id = $2 AND used_at IS NULL AND expires_at > now()
+         RETURNING id`,
         [tokenId, accountId],
       );
+      if ((consumed.rowCount ?? 0) === 0) {
+        return false;
+      }
       await client.query(
         `UPDATE users
          SET password_hash = $3, failed_login_attempts = 0, locked_until = NULL, updated_at = now()
@@ -240,6 +253,7 @@ export class PgAuthRepository implements AuthRepository {
          WHERE account_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
         [accountId, userId],
       );
+      return true;
     });
   }
 
@@ -247,9 +261,21 @@ export class PgAuthRepository implements AuthRepository {
     accountId: string,
     userId: string,
     passwordHash: string,
-    remainingHashes: string[],
-  ): Promise<void> {
-    await withAccountContext(this.pool, accountId, async (client) => {
+    consumedCodeHash: string,
+  ): Promise<boolean> {
+    return withAccountContext(this.pool, accountId, async (client) => {
+      const userRes = await client.query<{ recovery_codes_hash: string[] }>(
+        `SELECT recovery_codes_hash
+         FROM users
+         WHERE id = $1 AND account_id = $2
+         FOR UPDATE`,
+        [userId, accountId],
+      );
+      const currentHashes = userRes.rows[0]?.recovery_codes_hash;
+      if (!currentHashes || !currentHashes.includes(consumedCodeHash)) {
+        return false;
+      }
+      const remainingHashes = currentHashes.filter((hash) => hash !== consumedCodeHash);
       await client.query(
         `UPDATE users
          SET password_hash = $3, recovery_codes_hash = $4, failed_login_attempts = 0, locked_until = NULL, updated_at = now()
@@ -262,6 +288,7 @@ export class PgAuthRepository implements AuthRepository {
          WHERE account_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
         [accountId, userId],
       );
+      return true;
     });
   }
 
@@ -327,14 +354,18 @@ export class PgAuthRepository implements AuthRepository {
     ipMasked: string | null;
     userAgent: string | null;
     expiresAt: Date;
-  }): Promise<{ sessionId: string }> {
+  }): Promise<{ sessionId: string } | null> {
     return withAccountContext(this.pool, input.accountId, async (client) => {
-      await client.query(
+      const rotated = await client.query<{ id: string }>(
         `UPDATE sessions
          SET rotated_at = now(), last_used_at = now()
-         WHERE id = $1 AND account_id = $2`,
+         WHERE id = $1 AND account_id = $2 AND rotated_at IS NULL AND revoked_at IS NULL
+         RETURNING id`,
         [input.oldSessionId, input.accountId],
       );
+      if ((rotated.rowCount ?? 0) === 0) {
+        return null;
+      }
       const res = await client.query<{ id: string }>(
         `INSERT INTO sessions (account_id, user_id, family_id, refresh_token_hash, device_name, ip_masked, user_agent, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)

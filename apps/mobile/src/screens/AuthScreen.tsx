@@ -43,25 +43,33 @@ export function AuthScreen(): React.JSX.Element {
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [loading, setLoading] = useState(false);
+  const [initializing, setInitializing] = useState(true);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
 
   async function loadSessionState(): Promise<void> {
-    const stored = await loadTokens();
-    if (!stored) {
-      setProfile(null);
-      setSessions([]);
-      return;
-    }
+    setSessionError(null);
     try {
+      const stored = await loadTokens();
+      if (!stored) {
+        setProfile(null);
+        setSessions([]);
+        return;
+      }
       const [me, list] = await Promise.all([fetchProfile(), fetchSessions()]);
       setProfile(me);
       setSessions(list);
-    } catch {
+    } catch (err) {
       setProfile(null);
       setSessions([]);
+      if (!(err instanceof ApiClientError && err.status === 401)) {
+        setSessionError(tr.auth.sessionLoadError);
+      }
+    } finally {
+      setInitializing(false);
     }
   }
 
@@ -128,7 +136,40 @@ export function AuthScreen(): React.JSX.Element {
           {tr.tagline}
         </Text>
 
-        {profile ? (
+        {initializing ? (
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+            ]}
+          >
+            <Text style={[typography.body, { color: colors.textSecondary }]}>
+              {tr.auth.checkingSession}
+            </Text>
+          </View>
+        ) : sessionError ? (
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+            ]}
+          >
+            <Text style={[typography.body, { color: colors.statusDangerFg }]}>{sessionError}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tr.auth.retryAction}
+              onPress={() => {
+                setInitializing(true);
+                void loadSessionState();
+              }}
+              style={[styles.primaryBtn, { backgroundColor: colors.accentPrimary }]}
+            >
+              <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+                {tr.auth.retryAction}
+              </Text>
+            </Pressable>
+          </View>
+        ) : profile ? (
           <View
             style={[
               styles.card,
@@ -145,38 +186,46 @@ export function AuthScreen(): React.JSX.Element {
             <Text style={[typography.label, styles.sectionTitle, { color: colors.textPrimary }]}>
               {tr.auth.activeSessionsTitle}
             </Text>
-            {sessions.map((item) => (
-              <View
-                key={item.sessionId}
-                style={[
-                  styles.sessionRow,
-                  { backgroundColor: colors.bgSubtle, borderColor: colors.borderDefault },
-                ]}
-              >
-                <View style={styles.sessionInfo}>
-                  <Text style={[typography.label, { color: colors.textPrimary }]}>
-                    {item.deviceName}
-                  </Text>
-                  <Text style={[typography.caption, { color: colors.textMuted }]}>
-                    {item.isCurrent ? tr.auth.currentDeviceBadge : (item.ipMasked ?? '')}
-                  </Text>
-                </View>
-                {!item.isCurrent ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => void handleRevokeSession(item.sessionId)}
-                    style={[styles.secondaryBtn, { borderColor: colors.borderDefault }]}
-                  >
-                    <Text style={[typography.label, { color: colors.statusDangerFg }]}>
-                      {tr.auth.revokeSessionAction}
+            {sessions.length === 0 ? (
+              <Text style={[typography.caption, { color: colors.textMuted }]}>
+                {tr.auth.emptySessions}
+              </Text>
+            ) : (
+              sessions.map((item) => (
+                <View
+                  key={item.sessionId}
+                  style={[
+                    styles.sessionRow,
+                    { backgroundColor: colors.bgSubtle, borderColor: colors.borderDefault },
+                  ]}
+                >
+                  <View style={styles.sessionInfo}>
+                    <Text style={[typography.label, { color: colors.textPrimary }]}>
+                      {item.deviceName}
                     </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ))}
+                    <Text style={[typography.caption, { color: colors.textMuted }]}>
+                      {item.isCurrent ? tr.auth.currentDeviceBadge : (item.ipMasked ?? '')}
+                    </Text>
+                  </View>
+                  {!item.isCurrent ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${item.deviceName} — ${tr.auth.revokeSessionAction}`}
+                      onPress={() => void handleRevokeSession(item.sessionId)}
+                      style={[styles.secondaryBtn, { borderColor: colors.borderDefault }]}
+                    >
+                      <Text style={[typography.label, { color: colors.statusDangerFg }]}>
+                        {tr.auth.revokeSessionAction}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ))
+            )}
 
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={tr.auth.logoutAction}
               disabled={loading}
               onPress={() => void handleLogout()}
               style={[styles.primaryBtn, { backgroundColor: colors.accentPrimary }]}
@@ -203,6 +252,7 @@ export function AuthScreen(): React.JSX.Element {
                   {tr.auth.fullNameLabel}
                 </Text>
                 <TextInput
+                  accessibilityLabel={tr.auth.fullNameLabel}
                   value={fullName}
                   onChangeText={setFullName}
                   placeholder={tr.auth.fullNamePlaceholder}
@@ -224,6 +274,7 @@ export function AuthScreen(): React.JSX.Element {
                 {tr.auth.emailLabel}
               </Text>
               <TextInput
+                accessibilityLabel={tr.auth.emailLabel}
                 value={email}
                 onChangeText={setEmail}
                 autoCapitalize="none"
@@ -246,6 +297,7 @@ export function AuthScreen(): React.JSX.Element {
                 {tr.auth.passwordLabel}
               </Text>
               <TextInput
+                accessibilityLabel={tr.auth.passwordLabel}
                 value={password}
                 onChangeText={setPassword}
                 secureTextEntry
@@ -268,6 +320,7 @@ export function AuthScreen(): React.JSX.Element {
                   {tr.auth.totpLabel}
                 </Text>
                 <TextInput
+                  accessibilityLabel={tr.auth.totpLabel}
                   value={totpCode}
                   onChangeText={setTotpCode}
                   keyboardType="number-pad"
@@ -299,6 +352,7 @@ export function AuthScreen(): React.JSX.Element {
 
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={mode === 'login' ? tr.auth.loginAction : tr.auth.registerAction}
               disabled={loading}
               onPress={() => void handleSubmit()}
               style={[styles.primaryBtn, { backgroundColor: colors.accentPrimary }]}
@@ -314,6 +368,9 @@ export function AuthScreen(): React.JSX.Element {
 
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={
+                mode === 'login' ? tr.auth.switchToRegister : tr.auth.switchToLogin
+              }
               onPress={() => setMode(mode === 'login' ? 'register' : 'login')}
               style={styles.linkBtn}
             >
