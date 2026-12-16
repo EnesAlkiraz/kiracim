@@ -14,6 +14,15 @@ import { registerAccountRoutes } from './modules/account/account.routes.js';
 import type { AuthRepository } from './modules/auth/auth.repository.js';
 import { registerAuthRoutes } from './modules/auth/auth.routes.js';
 import { AuthService } from './modules/auth/auth.service.js';
+import { registerContractFileRoutes } from './modules/contract-files/contract-file.routes.js';
+import { InMemoryLeaseContractRepository } from './modules/lease-contracts/in-memory-lease-contract.repository.js';
+import type { LeaseContractRepository } from './modules/lease-contracts/lease-contract.repository.js';
+import { registerLeaseContractRoutes } from './modules/lease-contracts/lease-contract.routes.js';
+import { LeaseContractService } from './modules/lease-contracts/lease-contract.service.js';
+import type { ContractFileRepository } from './modules/contract-files/contract-file.repository.js';
+import { ContractFileService } from './modules/contract-files/contract-file.service.js';
+import { InMemoryContractFileRepository } from './modules/contract-files/in-memory-contract-file.repository.js';
+import { MemoryObjectStorage, type ObjectStorage } from './modules/contract-files/object-storage.js';
 import { InMemoryPortfolioRepository } from './modules/portfolio/in-memory-portfolio.repository.js';
 import type { PortfolioRepository } from './modules/portfolio/portfolio.repository.js';
 import { registerPortfolioRoutes } from './modules/portfolio/portfolio.routes.js';
@@ -27,6 +36,9 @@ export interface BuildAppDeps {
   authRepo: AuthRepository;
   mailer: Mailer;
   portfolioRepo?: PortfolioRepository;
+  contractFileRepo?: ContractFileRepository;
+  leaseContractRepo?: LeaseContractRepository;
+  objectStorage?: ObjectStorage;
   checkReadiness?: () => Promise<boolean>;
 }
 
@@ -161,9 +173,28 @@ export async function buildApp(deps: BuildAppDeps): Promise<FastifyInstance> {
   }
   const portfolioService = new PortfolioService(portfolioRepo);
 
+  const objectStorage = deps.objectStorage ?? new MemoryObjectStorage(deps.config);
+  const contractFileRepo =
+    deps.contractFileRepo ??
+    (deps.config.APP_ENV === 'test' ? new InMemoryContractFileRepository() : undefined);
+  if (!contractFileRepo) {
+    throw new Error('Sözleşme dosya deposu tanımlı değil.');
+  }
+  const contractFiles = new ContractFileService(contractFileRepo, objectStorage, deps.config);
+
+  const leaseContractRepo =
+    deps.leaseContractRepo ??
+    (deps.config.APP_ENV === 'test' ? new InMemoryLeaseContractRepository() : undefined);
+  if (!leaseContractRepo) {
+    throw new Error('Sözleşme deposu tanımlı değil.');
+  }
+  const leaseContracts = new LeaseContractService(leaseContractRepo);
+
   registerAuthRoutes(app, authService, authenticateRequest);
   registerAccountRoutes(app, authService, authenticateRequest);
   registerPortfolioRoutes(app, portfolioService, authenticateRequest);
+  registerContractFileRoutes(app, contractFiles, authenticateRequest);
+  registerLeaseContractRoutes(app, leaseContracts, authenticateRequest);
 
   return app;
 }

@@ -16,6 +16,12 @@ const envSchema = z.object({
   APP_ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/),
   MAILER_DRIVER: z.enum(['console', 'memory']).default('console'),
   MAILER_FROM: z.string().email().default('bildirim@example.invalid'),
+  OBJECT_STORAGE_DRIVER: z.enum(['memory', 'local']).default('memory'),
+  OBJECT_STORAGE_DIR: z.string().default(''),
+  OBJECT_STORAGE_BASE_URL: z.string().min(1).default('http://127.0.0.1:3001'),
+  OBJECT_STORAGE_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+  OBJECT_STORAGE_UPLOAD_TTL_SECONDS: z.coerce.number().int().min(30).max(900).default(300),
+  OBJECT_STORAGE_DOWNLOAD_TTL_SECONDS: z.coerce.number().int().min(15).max(300).default(120),
 });
 
 export type AppConfig = z.infer<typeof envSchema>;
