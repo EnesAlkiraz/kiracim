@@ -31,4 +31,8 @@ export const TR_PASSWORD_REASON_MESSAGES: Record<PasswordFailureReason, string> 
 
 export const TR_VALIDATION_MESSAGES = {
   DELETE_CONFIRMATION_REQUIRED: 'Onay metni "HESABIMI SİL" olmalıdır.',
+  INVALID_CALENDAR_DATE: 'Tarih geçerli bir takvim günü olmalı (YYYY-AA-GG).',
+  NET_EXCEEDS_GROSS: 'Net alan brüt alandan büyük olamaz.',
+  INVALID_FILE_NAME: 'Dosya adı yol veya üst dizin içeremez.',
+  END_DATE_BEFORE_START: 'Bitiş tarihi başlangıç tarihinden önce olamaz.',
 } as const;

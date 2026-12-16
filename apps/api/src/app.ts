@@ -14,6 +14,10 @@ import { registerAccountRoutes } from './modules/account/account.routes.js';
 import type { AuthRepository } from './modules/auth/auth.repository.js';
 import { registerAuthRoutes } from './modules/auth/auth.routes.js';
 import { AuthService } from './modules/auth/auth.service.js';
+import { InMemoryPortfolioRepository } from './modules/portfolio/in-memory-portfolio.repository.js';
+import type { PortfolioRepository } from './modules/portfolio/portfolio.repository.js';
+import { registerPortfolioRoutes } from './modules/portfolio/portfolio.routes.js';
+import { PortfolioService } from './modules/portfolio/portfolio.service.js';
 import { createAuthGuard, registerAuthDecorator } from './plugins/auth-guard.js';
 import { registerCorrelationId } from './plugins/correlation-id.js';
 import { registerErrorHandler } from './plugins/error-handler.js';
@@ -22,6 +26,7 @@ export interface BuildAppDeps {
   config: AppConfig;
   authRepo: AuthRepository;
   mailer: Mailer;
+  portfolioRepo?: PortfolioRepository;
   checkReadiness?: () => Promise<boolean>;
 }
 
@@ -41,6 +46,10 @@ export async function buildApp(deps: BuildAppDeps): Promise<FastifyInstance> {
                 'req.body.refreshToken',
                 'req.body.totpCode',
                 'req.body.recoveryCode',
+                'req.body.csvContent',
+                'req.body.phone',
+                'req.body.email',
+                'req.body.notes',
               ],
               censor: '[REDACTED]',
             },
@@ -144,8 +153,17 @@ export async function buildApp(deps: BuildAppDeps): Promise<FastifyInstance> {
   const authService = new AuthService(deps.authRepo, deps.mailer, deps.config);
   const authenticateRequest = createAuthGuard(deps.config, deps.authRepo);
 
+  const portfolioRepo =
+    deps.portfolioRepo ??
+    (deps.config.APP_ENV === 'test' ? new InMemoryPortfolioRepository() : undefined);
+  if (!portfolioRepo) {
+    throw new Error('Portföy deposu tanımlı değil.');
+  }
+  const portfolioService = new PortfolioService(portfolioRepo);
+
   registerAuthRoutes(app, authService, authenticateRequest);
   registerAccountRoutes(app, authService, authenticateRequest);
+  registerPortfolioRoutes(app, portfolioService, authenticateRequest);
 
   return app;
 }

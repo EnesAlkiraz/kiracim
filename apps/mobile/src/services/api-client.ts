@@ -175,6 +175,94 @@ export async function fetchSessions(): Promise<SessionSummary[]> {
   return data.sessions;
 }
 
+export interface PropertySummary {
+  id: string;
+  name: string;
+  city: string;
+  district: string;
+  ageYears: number | null;
+  version: number;
+}
+
+export interface UnitSummary {
+  id: string;
+  propertyId: string;
+  unitNumber: string;
+  occupancyStatus: 'vacant' | 'occupied';
+  version: number;
+}
+
+export interface TenantSummary {
+  id: string;
+  fullName: string;
+  phone: string | null;
+  version: number;
+}
+
+export async function listProperties(query: string): Promise<PropertySummary[]> {
+  const data = await authorizedJson<{ items: PropertySummary[] }>(
+    `/api/v1/properties?limit=20${query ? `&q=${encodeURIComponent(query)}` : ''}`,
+  );
+  return data.items;
+}
+
+export async function createProperty(input: {
+  name: string;
+  addressLine: string;
+  city: string;
+  district: string;
+}): Promise<PropertySummary> {
+  return authorizedJson<PropertySummary>('/api/v1/properties', {
+    method: 'POST',
+    body: JSON.stringify({ ...input, propertyType: 'residential' }),
+  });
+}
+
+export async function archiveProperty(id: string, version: number): Promise<void> {
+  await authorizedJson(`/api/v1/properties/${id}/archive`, {
+    method: 'POST',
+    body: JSON.stringify({ version }),
+  });
+}
+
+export async function listUnits(propertyId: string): Promise<UnitSummary[]> {
+  const data = await authorizedJson<{ items: UnitSummary[] }>(
+    `/api/v1/units?propertyId=${encodeURIComponent(propertyId)}&limit=50`,
+  );
+  return data.items;
+}
+
+export async function createUnit(propertyId: string, unitNumber: string): Promise<UnitSummary> {
+  return authorizedJson<UnitSummary>(`/api/v1/properties/${propertyId}/units`, {
+    method: 'POST',
+    body: JSON.stringify({ unitNumber }),
+  });
+}
+
+export async function listTenants(query: string): Promise<TenantSummary[]> {
+  const data = await authorizedJson<{ items: TenantSummary[] }>(
+    `/api/v1/tenants?limit=20${query ? `&q=${encodeURIComponent(query)}` : ''}`,
+  );
+  return data.items;
+}
+
+export async function createTenant(input: {
+  fullName: string;
+  phone?: string;
+}): Promise<TenantSummary> {
+  return authorizedJson<TenantSummary>('/api/v1/tenants', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function archiveTenant(id: string, version: number): Promise<void> {
+  await authorizedJson(`/api/v1/tenants/${id}/archive`, {
+    method: 'POST',
+    body: JSON.stringify({ version }),
+  });
+}
+
 export async function revokeSession(sessionId: string): Promise<void> {
   await authorizedJson(`/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`, {
     method: 'DELETE',

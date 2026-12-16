@@ -4,6 +4,7 @@ import { loadConfig } from './config/env.js';
 import { createDbPool } from './db/pool.js';
 import { ConsoleMailer } from './lib/mailer.js';
 import { PgAuthRepository } from './modules/auth/pg-auth.repository.js';
+import { PgPortfolioRepository } from './modules/portfolio/pg-portfolio.repository.js';
 
 async function start(): Promise<void> {
   const config = loadConfig();
@@ -14,6 +15,7 @@ async function start(): Promise<void> {
   const app = await buildApp({
     config,
     authRepo,
+    portfolioRepo: new PgPortfolioRepository(pool),
     mailer,
     checkReadiness: async () => {
       try {

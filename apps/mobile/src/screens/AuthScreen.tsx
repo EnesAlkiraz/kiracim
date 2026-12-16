@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { tr } from '../locales/tr';
+import { PortfolioScreen } from './PortfolioScreen';
 import {
   ApiClientError,
   fetchProfile,
@@ -49,6 +50,7 @@ export function AuthScreen(): React.JSX.Element {
   const [errorText, setErrorText] = useState<string | null>(null);
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [section, setSection] = useState<'portfolio' | 'account'>('portfolio');
 
   async function loadSessionState(): Promise<void> {
     setSessionError(null);
@@ -170,70 +172,109 @@ export function AuthScreen(): React.JSX.Element {
             </Pressable>
           </View>
         ) : profile ? (
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
-            ]}
-          >
-            <Text style={[typography.titleMd, { color: colors.textPrimary }]}>
-              {tr.auth.sessionActiveTitle}
-            </Text>
-            <Text style={[typography.body, { color: colors.textSecondary }]}>
-              {profile.fullName} ({profile.email})
-            </Text>
-
-            <Text style={[typography.label, styles.sectionTitle, { color: colors.textPrimary }]}>
-              {tr.auth.activeSessionsTitle}
-            </Text>
-            {sessions.length === 0 ? (
-              <Text style={[typography.caption, { color: colors.textMuted }]}>
-                {tr.auth.emptySessions}
-              </Text>
-            ) : (
-              sessions.map((item) => (
-                <View
-                  key={item.sessionId}
+          <View style={styles.stack}>
+            <View style={styles.sessionRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tr.portfolio.tabPortfolio}
+                onPress={() => setSection('portfolio')}
+              >
+                <Text
                   style={[
-                    styles.sessionRow,
-                    { backgroundColor: colors.bgSubtle, borderColor: colors.borderDefault },
+                    typography.label,
+                    {
+                      color: section === 'portfolio' ? colors.accentPrimary : colors.textSecondary,
+                    },
                   ]}
                 >
-                  <View style={styles.sessionInfo}>
-                    <Text style={[typography.label, { color: colors.textPrimary }]}>
-                      {item.deviceName}
-                    </Text>
-                    <Text style={[typography.caption, { color: colors.textMuted }]}>
-                      {item.isCurrent ? tr.auth.currentDeviceBadge : (item.ipMasked ?? '')}
-                    </Text>
-                  </View>
-                  {!item.isCurrent ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`${item.deviceName} — ${tr.auth.revokeSessionAction}`}
-                      onPress={() => void handleRevokeSession(item.sessionId)}
-                      style={[styles.secondaryBtn, { borderColor: colors.borderDefault }]}
-                    >
-                      <Text style={[typography.label, { color: colors.statusDangerFg }]}>
-                        {tr.auth.revokeSessionAction}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              ))
-            )}
+                  {tr.portfolio.tabPortfolio}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tr.portfolio.tabAccount}
+                onPress={() => setSection('account')}
+              >
+                <Text
+                  style={[
+                    typography.label,
+                    { color: section === 'account' ? colors.accentPrimary : colors.textSecondary },
+                  ]}
+                >
+                  {tr.portfolio.tabAccount}
+                </Text>
+              </Pressable>
+            </View>
+            {section === 'portfolio' ? <PortfolioScreen /> : null}
+            {section === 'account' ? (
+              <View
+                style={[
+                  styles.card,
+                  { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+                ]}
+              >
+                <Text style={[typography.titleMd, { color: colors.textPrimary }]}>
+                  {tr.auth.sessionActiveTitle}
+                </Text>
+                <Text style={[typography.body, { color: colors.textSecondary }]}>
+                  {profile.fullName} ({profile.email})
+                </Text>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={tr.auth.logoutAction}
-              disabled={loading}
-              onPress={() => void handleLogout()}
-              style={[styles.primaryBtn, { backgroundColor: colors.accentPrimary }]}
-            >
-              <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
-                {loading ? tr.auth.loading : tr.auth.logoutAction}
-              </Text>
-            </Pressable>
+                <Text
+                  style={[typography.label, styles.sectionTitle, { color: colors.textPrimary }]}
+                >
+                  {tr.auth.activeSessionsTitle}
+                </Text>
+                {sessions.length === 0 ? (
+                  <Text style={[typography.caption, { color: colors.textMuted }]}>
+                    {tr.auth.emptySessions}
+                  </Text>
+                ) : (
+                  sessions.map((item) => (
+                    <View
+                      key={item.sessionId}
+                      style={[
+                        styles.sessionRow,
+                        { backgroundColor: colors.bgSubtle, borderColor: colors.borderDefault },
+                      ]}
+                    >
+                      <View style={styles.sessionInfo}>
+                        <Text style={[typography.label, { color: colors.textPrimary }]}>
+                          {item.deviceName}
+                        </Text>
+                        <Text style={[typography.caption, { color: colors.textMuted }]}>
+                          {item.isCurrent ? tr.auth.currentDeviceBadge : (item.ipMasked ?? '')}
+                        </Text>
+                      </View>
+                      {!item.isCurrent ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`${item.deviceName} — ${tr.auth.revokeSessionAction}`}
+                          onPress={() => void handleRevokeSession(item.sessionId)}
+                          style={[styles.secondaryBtn, { borderColor: colors.borderDefault }]}
+                        >
+                          <Text style={[typography.label, { color: colors.statusDangerFg }]}>
+                            {tr.auth.revokeSessionAction}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ))
+                )}
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={tr.auth.logoutAction}
+                  disabled={loading}
+                  onPress={() => void handleLogout()}
+                  style={[styles.primaryBtn, { backgroundColor: colors.accentPrimary }]}
+                >
+                  <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+                    {loading ? tr.auth.loading : tr.auth.logoutAction}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
           </View>
         ) : (
           <View
@@ -451,5 +492,8 @@ const styles = StyleSheet.create({
   sessionInfo: {
     flex: 1,
     gap: space[1],
+  },
+  stack: {
+    gap: space[3],
   },
 });

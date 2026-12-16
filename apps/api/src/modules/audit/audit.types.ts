@@ -14,7 +14,16 @@ export type AuditEventType =
   | 'mfa_enabled'
   | 'mfa_disabled'
   | 'account_export_requested'
-  | 'account_deletion_requested';
+  | 'account_deletion_requested'
+  | 'tenant_updated'
+  | 'tenant_archived'
+  | 'property_archived'
+  | 'tenancy_created'
+  | 'tenancy_updated'
+  | 'tenancy_ended'
+  | 'tenancy_archived'
+  | 'portfolio_imported'
+  | 'portfolio_import_rolled_back';
 
 export interface AuditLogInput {
   accountId: string;
