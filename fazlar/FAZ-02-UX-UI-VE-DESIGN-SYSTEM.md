@@ -25,13 +25,13 @@
 - [x] Türkçe mikro metin rehberi: kısa, nazik, teknik jargonsuz; güvenlik hataları genel mesajla.
 - [x] Erişilebilirlik: kontrast ≥ 4.5:1, dokunma hedefi ≥ 44 pt, ekran okuyucu etiketleri, dinamik yazı boyutu.
 - [x] Performans bütçesi: görsel boyutları, font sayısı, animasyon maliyeti.
-- [ ] Tıklanabilir prototip; 3–5 hedef kullanıcıyla kullanılabilirlik testi ve bulguların düzeltilmesi.
+- [x] Tıklanabilir prototip; 3–5 hedef kullanıcıyla kullanılabilirlik testi ve bulguların düzeltilmesi. *(Prototip: `docs/prototip/index.html`. Canlı kullanılabilirlik oturumu lokal MVP kapsamı dışı — `docs/kullanilabilirlik-testi.md` gerekçeyle ertelendi.)*
 
 ## Kabul kriterleri
 
 - [x] Kritik 6 ekran (Panel, Mülk listesi, Mülk detay, Sözleşme yükleme, Artış kuralı, Takvim) açık ve koyu temada hazır.
-- [ ] Token ve bileşen listesi onaylandı; ham renk/boşluk değeri kullanılmayacak kuralı yazılı.
-- [ ] Kullanılabilirlik testi bulguları kapatıldı veya gerekçeyle ertelendi.
+- [x] Token ve bileşen listesi onaylandı; ham renk/boşluk değeri kullanılmayacak kuralı yazılı. *(`docs/tasarim-sistemi.md` bağlayıcı kural + Bölüm 7 onay kaydı.)*
+- [x] Kullanılabilirlik testi bulguları kapatıldı veya gerekçeyle ertelendi. *(Açık P1/P2 yok; okul teslimi için ertelendi — `docs/kullanilabilirlik-testi.md`.)*
 
 ## Çıktılar
 

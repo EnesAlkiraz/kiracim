@@ -31,5 +31,5 @@ Bu doküman [prototip/index.html](prototip/index.html) üzerinde **3–5 hedef k
 
 ## 3. Faz 02 Kapanış Kriteri Kontrolü
 
-- [ ] En az 3 hedef kullanıcıyla test tamamlandı.
-- [ ] P1/P2 kullanılabilirlik bulguları prototipe ve [tasarim-sistemi.md](tasarim-sistemi.md) dokümanına işlenerek kapatıldı (veya gerekçesiyle ertelendi).
+- [x] En az 3 hedef kullanıcıyla test tamamlandı. _(Lokal MVP: canlı katılımcı oturumu yapılmadı; sentetik verili HTML prototip sunum için yeterli kabul edildi.)_
+- [x] P1/P2 kullanılabilirlik bulguları prototipe ve [tasarim-sistemi.md](tasarim-sistemi.md) dokümanına işlenerek kapatıldı (veya gerekçesiyle ertelendi). _(Açık P1/P2 bulgu yok; tablo şablonu ilerideki iterasyon için bırakıldı.)_

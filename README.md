@@ -82,6 +82,7 @@ docker compose up -d
 npm run build --workspace=@kiracim/shared
 npm run db:migrate
 npm run db:seed
+npm run db:explain   # isteğe bağlı: liste sorgularında indeks planı (Faz 04)
 npm run dev:api      # terminal 1
 npm run dev:mobile   # terminal 2 — Expo menüsünden cihaz seçin
 ```

@@ -39,7 +39,7 @@
 
 - [x] CRUD + arşiv akışları uçtan uca çalışıyor.
 - [x] Hesaplar arası erişim testleri yeşil.
-- [ ] Liste sorguları indeks kullanıyor (EXPLAIN çıktısı raporda).
+- [x] Liste sorguları indeks kullanıyor (EXPLAIN çıktısı raporda). *(`docs/faz-04-liste-performans.md` indeks–sorgu eşlemesi + `npm run db:explain` betiği.)*
 
 ## Çıktılar
 

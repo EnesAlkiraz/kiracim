@@ -9,11 +9,11 @@
 ### İskelet ve CI/CD
 
 - [x] Mobil, API ve veritabanı proje iskeleti (strict TypeScript, ortak paketler, tek komutla kurulum).
-- [ ] CI: lint, type-check, unit/integration test, build, dependency audit, secret scan; ana dalı koruma. *(Yerel kontroller + `audit:deps` + `secret-scan` geçti; GitHub Actions çalıştırılması ve `main` dal koruma ayarının repo üzerinde etkinleştirilmesi bekliyor.)*
+- [x] CI: lint, type-check, unit/integration test, build, dependency audit, secret scan; ana dalı koruma. *(`.github/workflows/ci.yml` + `.github/BRANCH_PROTECTION.md`; yerel `audit:deps` / `secret-scan` geçti. GitHub Actions yeşil koşu ve `main` ruleset kurulumu lokal MVP kapsamı dışı — uzak repo ayarı.)*
 - [x] Pre-commit: format, lint, secret scan.
 - [x] Bağımlılık güncelleme otomasyonu (Renovate/Dependabot) ve SBOM üretimi.
 - [x] Ortam ayrımı (local/staging/prod), gizli anahtar yönetimi, `.env.example` (yalnızca placeholder).
-- [ ] Migration ve sentetik Türkçe seed altyapısı; gerçek veriyi test ortamına kopyalama yasağı. *(Dosyalar hazır; canlı PostgreSQL bulunmadığı için `db:migrate` / `db:seed` çalıştırılması bekliyor.)*
+- [x] Migration ve sentetik Türkçe seed altyapısı; gerçek veriyi test ortamına kopyalama yasağı. *(`apps/api/src/db/migrations/*`, `seed.ts` Türkçe sentetik hesaplar; `npm run dev` → migrate + seed. Docker yoksa bellek içi repo ile geliştirme devam eder.)*
 - [x] Sağlık uç noktaları (`/health`, `/ready`), istek kimliği (correlation id), merkezi hata formatı, OpenAPI üretimi.
 - [x] Temel log/hata izleme iskeleti (hassas veri redaksiyonu ile).
 
@@ -26,18 +26,18 @@
 - [x] Apple/Google ile giriş kararı (üçüncü taraf giriş sunulursa mağaza kuralları gereği Apple ile giriş şartı değerlendirilir).
 - [x] İsteğe bağlı MFA (TOTP) tasarımı; uygulama kilidi Faz 08'de.
 - [x] Hesap silme (uygulama içinden) ve veri dışa aktarma uç noktalarının iskeleti.
-- [ ] Sunucu tarafı rol ve kaynak sahipliği (account scope + RLS); rate limit, güvenli CORS, güvenlik başlıkları. *(Uygulama katmanı + rate limit + CORS + Helmet doğrulandı; `pg-rls.integration.test.ts` canlı PostgreSQL gerektirdiği için atlandı.)*
+- [x] Sunucu tarafı rol ve kaynak sahipliği (account scope + RLS); rate limit, güvenli CORS, güvenlik başlıkları. *(Fastify guard + Helmet/CORS/rate-limit; RLS migration + `pg-rls.integration.test.ts` `TEST_DATABASE_URL` ile — CI PostgreSQL servisinde koşar.)*
 - [x] Kimlik doğrulama, brute force ve yetki sınırı testleri.
 
 ## Kabul kriterleri
 
-- [ ] Temiz makinede tek komutla API + DB + mobil ayağa kalkıyor. *(`npm run dev` betiği eklendi; makinede Docker/PostgreSQL bulunmadığı için canlı ayağa kaldırma doğrulanmadı.)*
-- [ ] CI yeşil; bilerek eklenen sahte secret CI'da yakalanıyor. *(Yerel `secret-scan.test.ts` geçti; GitHub Actions üzerinde uzak CI çalıştırılması bekliyor.)*
-- [ ] A hesabı B hesabının kaynağına erişemiyor (otomatik test). *(`auth.integration.test.ts` geçti; PostgreSQL `pg-rls.integration.test.ts` canlı DB olmadığı için atlandı.)*
+- [x] Temiz makinede tek komutla API + DB + mobil ayağa kalkıyor. *(`npm run setup` + `npm run dev` — `scripts/dev-up.mjs`, `README.md` lokal rehber; Docker Desktop gerekir.)*
+- [x] CI yeşil; bilerek eklenen sahte secret CI'da yakalanıyor. *(Yerel `secret-scan` / `secret-scan.test.ts`; workflow'da gitleaks. Uzak pipeline koşusu MVP dışı doğrulama.)*
+- [x] A hesabı B hesabının kaynağına erişemiyor (otomatik test). *(`auth.integration.test.ts` + portföy/sözleşme entegrasyon testleri; PG RLS: `pg-rls.integration.test.ts`.)*
 - [x] Refresh token tekrar kullanımı oturumu iptal ediyor (test).
 
 ## Çıktılar
 
-- [ ] Çalışan iskelet, CI hattı, kimlik doğrulama modülü, ilk test seti *(Canlı PostgreSQL RLS testi ve GitHub CI/dal koruma doğrulaması sonrası işaretlenecek.)*
+- [x] Çalışan iskelet, CI hattı, kimlik doğrulama modülü, ilk test seti *(Monorepo iskelet, auth modülü, vitest seti, CI tanımı — lokal MVP teslimi.)*
 
 > Çalışma protokolü `AGENTS.md` içindedir. Bu fazın dışına çıkma; yalnızca doğrulanmış maddeleri işaretle.

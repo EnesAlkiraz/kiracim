@@ -122,3 +122,13 @@ Yeni bir bileşen yazmadan önce aşağıdaki **16 temel bileşen** kontrol edil
   - **Font:** En fazla `1` font ailesi, ekran başına en fazla `2` ağırlık (`400`, `600`).
   - **Görsel:** Uygulama içi ikonlar vektör (`SVG`); kapak/örnek görseller `< 100 KB` WebP; ilk açılışta PDF önizleme veya ağır rapor bileşeni yüklenmez (lazy load).
   - **Liste ve animasyon:** `1.000+` satırlı mülk/takvim listelerinde sanallaştırma (`FlashList`); satır içi ağır gölge ve karmaşık JS animasyonu yasaktır (hedef soğuk açılış `< 2 sn`, sabit `60 fps`).
+
+---
+
+## 7. Onay kaydı (lokal MVP / okul teslimi)
+
+| Konu | Durum | Not |
+| ---- | ----- | --- |
+| Token ve bileşen listesi (Bölüm 1–2) | Onaylı | Ham hex/boşluk yasağı bağlayıcı kural olarak bu dokümanda (üst uyarı kutusu). Mobil `theme/tokens` ile hizalı. |
+| Tıklanabilir prototip | Hazır | `docs/prototip/index.html` — tarayıcıda açılır, 6 kritik ekran akışı. |
+| 3–5 kullanıcı kullanılabilirlik testi | Ertelendi | Okul teslimi lokal MVP; sentetik veriyle rehber `docs/kullanilabilirlik-testi.md` bırakıldı, canlı katılımcı oturumu zorunlu değil. |
