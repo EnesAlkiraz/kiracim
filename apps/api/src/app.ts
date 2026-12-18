@@ -19,6 +19,10 @@ import { InMemoryLeaseContractRepository } from './modules/lease-contracts/in-me
 import type { LeaseContractRepository } from './modules/lease-contracts/lease-contract.repository.js';
 import { registerLeaseContractRoutes } from './modules/lease-contracts/lease-contract.routes.js';
 import { LeaseContractService } from './modules/lease-contracts/lease-contract.service.js';
+import { InMemoryRentScheduleRepository } from './modules/rent-schedule/in-memory-rent-schedule.repository.js';
+import type { RentScheduleRepository } from './modules/rent-schedule/rent-schedule.repository.js';
+import { registerRentScheduleRoutes } from './modules/rent-schedule/rent-schedule.routes.js';
+import { RentScheduleService } from './modules/rent-schedule/rent-schedule.service.js';
 import type { ContractFileRepository } from './modules/contract-files/contract-file.repository.js';
 import { ContractFileService } from './modules/contract-files/contract-file.service.js';
 import { InMemoryContractFileRepository } from './modules/contract-files/in-memory-contract-file.repository.js';
@@ -38,6 +42,7 @@ export interface BuildAppDeps {
   portfolioRepo?: PortfolioRepository;
   contractFileRepo?: ContractFileRepository;
   leaseContractRepo?: LeaseContractRepository;
+  rentScheduleRepo?: RentScheduleRepository;
   objectStorage?: ObjectStorage;
   checkReadiness?: () => Promise<boolean>;
 }
@@ -190,11 +195,20 @@ export async function buildApp(deps: BuildAppDeps): Promise<FastifyInstance> {
   }
   const leaseContracts = new LeaseContractService(leaseContractRepo);
 
+  const rentScheduleRepo =
+    deps.rentScheduleRepo ??
+    (deps.config.APP_ENV === 'test' ? new InMemoryRentScheduleRepository() : undefined);
+  if (!rentScheduleRepo) {
+    throw new Error('Kira takvimi deposu tanımlı değil.');
+  }
+  const rentSchedule = new RentScheduleService(rentScheduleRepo, leaseContractRepo);
+
   registerAuthRoutes(app, authService, authenticateRequest);
   registerAccountRoutes(app, authService, authenticateRequest);
   registerPortfolioRoutes(app, portfolioService, authenticateRequest);
   registerContractFileRoutes(app, contractFiles, authenticateRequest);
   registerLeaseContractRoutes(app, leaseContracts, authenticateRequest);
+  registerRentScheduleRoutes(app, rentSchedule, authenticateRequest);
 
   return app;
 }

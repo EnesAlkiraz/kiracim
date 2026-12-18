@@ -11,6 +11,8 @@ import {
   MemoryObjectStorage,
 } from './modules/contract-files/object-storage.js';
 import { PgLeaseContractRepository } from './modules/lease-contracts/pg-lease-contract.repository.js';
+import { PgRentScheduleRepository } from './modules/rent-schedule/pg-rent-schedule.repository.js';
+import { startReminderJobWorker } from './modules/rent-schedule/reminder-job.js';
 import { PgPortfolioRepository } from './modules/portfolio/pg-portfolio.repository.js';
 
 async function start(): Promise<void> {
@@ -25,12 +27,18 @@ async function start(): Promise<void> {
       : new MemoryObjectStorage(config);
   const storageServer = await listenPrivateObjectStorage(objectStorage, config);
 
+  let stopReminderWorker: (() => Promise<void>) | undefined;
+  if (process.env.REMINDER_WORKER_ENABLED === 'true') {
+    stopReminderWorker = await startReminderJobWorker(config.DATABASE_URL);
+  }
+
   const app = await buildApp({
     config,
     authRepo,
     portfolioRepo: new PgPortfolioRepository(pool),
     contractFileRepo: new PgContractFileRepository(pool),
     leaseContractRepo: new PgLeaseContractRepository(pool),
+    rentScheduleRepo: new PgRentScheduleRepository(pool),
     objectStorage,
     mailer,
     checkReadiness: async () => {
@@ -44,6 +52,7 @@ async function start(): Promise<void> {
   });
 
   const shutdown = async () => {
+    if (stopReminderWorker) await stopReminderWorker();
     await app.close();
     await new Promise<void>((resolve, reject) => {
       storageServer.close((err) => (err ? reject(err) : resolve()));
