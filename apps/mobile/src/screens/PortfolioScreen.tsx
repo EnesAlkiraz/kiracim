@@ -1,6 +1,16 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
+import {
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  useColorScheme,
+  View,
+} from 'react-native';
+import { EmptyState } from '../components/EmptyState';
+import { loadOfflineSnapshot, saveOfflineProperties } from '../services/offline-cache';
 import { tr } from '../locales/tr';
 import {
   ApiClientError,
@@ -48,11 +58,20 @@ export function PortfolioScreen(): React.JSX.Element {
       if (tab === 'properties') {
         const rows = await listProperties(query.trim());
         setProperties(rows);
+        await saveOfflineProperties(rows);
         if (selectedId) setUnits(await listUnits(selectedId));
       } else {
         setTenants(await listTenants(query.trim()));
       }
     } catch (err) {
+      if (tab === 'properties') {
+        const snapshot = await loadOfflineSnapshot();
+        if (snapshot && snapshot.properties.length > 0) {
+          setProperties(snapshot.properties);
+          setErrorText(null);
+          return;
+        }
+      }
       setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError);
     }
   }
@@ -123,13 +142,17 @@ export function PortfolioScreen(): React.JSX.Element {
 
       {tab === 'properties' ? (
         <>
-          {properties.length === 0 ? (
-            <Text style={[typography.body, { color: colors.textMuted }]}>
-              {tr.portfolio.emptyProperties}
-            </Text>
-          ) : (
-            properties.map((item) => (
-              <View key={item.id} style={styles.row}>
+          <FlatList
+            data={properties}
+            keyExtractor={(item) => item.id}
+            scrollEnabled={false}
+            initialNumToRender={12}
+            maxToRenderPerBatch={8}
+            windowSize={5}
+            removeClippedSubviews
+            ListEmptyComponent={<EmptyState message={tr.portfolio.emptyProperties} />}
+            renderItem={({ item }) => (
+              <View style={styles.row}>
                 <Pressable
                   accessibilityRole="button"
                   onPress={() =>
@@ -156,8 +179,8 @@ export function PortfolioScreen(): React.JSX.Element {
                   </Text>
                 </Pressable>
               </View>
-            ))
-          )}
+            )}
+          />
           {selectedId ? (
             <>
               {units.map((unit) => (
@@ -242,13 +265,17 @@ export function PortfolioScreen(): React.JSX.Element {
         </>
       ) : (
         <>
-          {tenants.length === 0 ? (
-            <Text style={[typography.body, { color: colors.textMuted }]}>
-              {tr.portfolio.emptyTenants}
-            </Text>
-          ) : (
-            tenants.map((item) => (
-              <View key={item.id} style={styles.row}>
+          <FlatList
+            data={tenants}
+            keyExtractor={(item) => item.id}
+            scrollEnabled={false}
+            initialNumToRender={12}
+            maxToRenderPerBatch={8}
+            windowSize={5}
+            removeClippedSubviews
+            ListEmptyComponent={<EmptyState message={tr.portfolio.emptyTenants} />}
+            renderItem={({ item }) => (
+              <View style={styles.row}>
                 <Text style={[typography.label, styles.flex, { color: colors.textPrimary }]}>
                   {item.fullName}
                 </Text>
@@ -262,8 +289,8 @@ export function PortfolioScreen(): React.JSX.Element {
                   </Text>
                 </Pressable>
               </View>
-            ))
-          )}
+            )}
+          />
           <TextInput
             accessibilityLabel={tr.portfolio.name}
             value={name}

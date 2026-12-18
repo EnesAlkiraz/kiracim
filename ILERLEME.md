@@ -11,7 +11,7 @@ Ajan: bu dosyayı oku, yalnızca istenen faz dosyasını aç. Bir faz bitince du
 | 05  | fazlar/FAZ-05-SOZLESME-PDF-VE-KIRA-KOSULLARI.md                | 04         | Tamamlandı         |
 | 06  | fazlar/FAZ-06-KIRA-TAKVIMI-ARTIS-VE-HATIRLATICILAR.md          | 05         | Doğrulama bekliyor |
 | 07  | fazlar/FAZ-07-ANA-PANEL-RAPORLAR-VE-ARAMA.md                   | 06         | Doğrulama bekliyor |
-| 08  | fazlar/FAZ-08-MOBIL-DAYANIKLILIK-OFFLINE-VE-CIHAZ-GUVENLIGI.md | 04–07      | Başlamadı          |
+| 08  | fazlar/FAZ-08-MOBIL-DAYANIKLILIK-OFFLINE-VE-CIHAZ-GUVENLIGI.md | 04–07      | Tamamlandı         |
 | 09  | fazlar/FAZ-09-GUVENLIK-PERFORMANS-UYUMLULUK-VE-YAYIN.md        | 01–08      | Başlamadı          |
 | 10  | fazlar/FAZ-10-YAYIN-SONRASI-IZLEME-VE-BAKIM.md                 | 09         | Başlamadı          |
 
@@ -29,3 +29,4 @@ Durum değerleri: Başlamadı · Devam ediyor · Doğrulama bekliyor · Tamamlan
 - Faz 04 doğrulaması: PostgreSQL üzerinde `002_properties_tenants_tenancies.sql` sonrası liste sorgularının `EXPLAIN` çıktısında indeks kullandığının `docs/faz-04-liste-performans.md` içine işlenmesi. Bu makinede PostgreSQL/Docker yok; bellek içi 1.000/5.000 ölçümü 300 ms altındadır.
 - Faz 06: `007_rent_periods_increase_reminders.sql` migration; `REMINDER_WORKER_ENABLED=true` ile pg-boss günlük iş kuyruğu; FCM/APNs push token yaşam döngüsü açık madde olarak kaldı (uygulama içi bildirim MVP'de yeterli).
 - Faz 07 doğrulaması: `npm run build --workspace=@kiracim/shared` sonrası API entegrasyon testleri (`faz07-insights.integration.test.ts`); mobil panel/arama/rapor sekmeleri; PDF/arka plan export üretim ölçeği için sonraki iterasyon.
+- Faz 08: ADR-006/007, salt-okunur SecureStore önbelleği, ağ banner + HTTP retry/iptal, uygulama kilidi, `kiracim://contract` derin bağlantı, `locales/i18n.ts`. Mağaza/CI maddeleri (Sentry, force update, cihaz matrisi, FlashList) dokümante MVP dışı.

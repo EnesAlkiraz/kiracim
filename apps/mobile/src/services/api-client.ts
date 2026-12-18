@@ -1,5 +1,10 @@
-import type { ApiErrorResponse, LoginInput, RegisterInput } from '@kiracim/shared';
-import { clearLocalAuthData, loadTokens, saveTokens, type StoredTokens } from './secure-storage';
+import type { LeaseLifecycleStatus, LoginInput, RegisterInput } from '@kiracim/shared';
+import { ApiClientError } from './api-errors';
+import { API_BASE_URL, fetchJson, parseError } from './http';
+import { clearAllLocalSensitiveData } from './local-data-cleanup';
+import { loadTokens, saveTokens, type StoredTokens } from './secure-storage';
+
+export { ApiClientError };
 
 export interface SessionSummary {
   sessionId: string;
@@ -23,82 +28,48 @@ export interface AccountProfile {
   accountStatus: string;
 }
 
-export class ApiClientError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly code: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'ApiClientError';
-  }
-}
-
-function getApiBaseUrl(): string {
-  const proc = process as { env?: Record<string, string | undefined> };
-  const url = proc.env?.['EXPO_PUBLIC_API_URL'];
-  return typeof url === 'string' && url.length > 0 ? url : 'http://localhost:3000';
-}
-
-const API_BASE_URL = getApiBaseUrl();
-
-async function parseError(res: Response): Promise<ApiClientError> {
-  try {
-    const raw = (await res.json()) as unknown;
-    if (
-      typeof raw === 'object' &&
-      raw !== null &&
-      'error' in raw &&
-      typeof (raw as ApiErrorResponse).error?.code === 'string' &&
-      typeof (raw as ApiErrorResponse).error?.message === 'string'
-    ) {
-      const data = raw as ApiErrorResponse;
-      return new ApiClientError(res.status, data.error.code, data.error.message);
-    }
-  } catch {
-    // JSON ayrıştırma başarısız olursa genel hata dön
-  }
-  return new ApiClientError(res.status, 'INTERNAL_ERROR', 'Sunucu yanıtı okunamadı.');
-}
-
-async function requestJson<T>(path: string, init: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init.headers ?? {}),
-    },
-  });
-  if (!res.ok) {
-    throw await parseError(res);
-  }
-  return (await res.json()) as T;
-}
-
-async function authorizedJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function authorizedJson<T>(
+  path: string,
+  init: RequestInit = {},
+  options: { signal?: AbortSignal } = {},
+): Promise<T> {
   const tokens = await loadTokens();
   if (!tokens) {
     throw new ApiClientError(401, 'UNAUTHORIZED', 'Oturum bulunamadı.');
   }
 
   try {
-    return await requestJson<T>(path, {
-      ...init,
-      headers: {
-        ...(init.headers ?? {}),
-        Authorization: `Bearer ${tokens.accessToken}`,
-      },
-    });
-  } catch (err) {
-    if (err instanceof ApiClientError && err.status === 401) {
-      const refreshed = await refreshTokens(tokens.refreshToken);
-      return requestJson<T>(path, {
+    return await fetchJson<T>(
+      path,
+      {
         ...init,
         headers: {
           ...(init.headers ?? {}),
-          Authorization: `Bearer ${refreshed.accessToken}`,
+          Authorization: `Bearer ${tokens.accessToken}`,
         },
-      });
+      },
+      {
+        retries: 2,
+        ...(options.signal !== undefined ? { signal: options.signal } : {}),
+      },
+    );
+  } catch (err) {
+    if (err instanceof ApiClientError && err.status === 401) {
+      const refreshed = await refreshTokens(tokens.refreshToken);
+      return fetchJson<T>(
+        path,
+        {
+          ...init,
+          headers: {
+            ...(init.headers ?? {}),
+            Authorization: `Bearer ${refreshed.accessToken}`,
+          },
+        },
+        {
+          retries: 1,
+          ...(options.signal !== undefined ? { signal: options.signal } : {}),
+        },
+      );
     }
     throw err;
   }
@@ -109,14 +80,14 @@ export async function registerAccount(input: RegisterInput): Promise<{
   accountId: string;
   emailVerificationRequired: boolean;
 }> {
-  return requestJson('/api/v1/auth/register', {
+  return fetchJson('/api/v1/auth/register', {
     method: 'POST',
     body: JSON.stringify(input),
   });
 }
 
 export async function loginAccount(input: LoginInput): Promise<StoredTokens> {
-  const res = await requestJson<{
+  const res = await fetchJson<{
     accessToken: string;
     refreshToken: string;
   }>('/api/v1/auth/login', {
@@ -133,7 +104,7 @@ export async function loginAccount(input: LoginInput): Promise<StoredTokens> {
 
 export async function refreshTokens(refreshToken: string): Promise<StoredTokens> {
   try {
-    const res = await requestJson<{
+    const res = await fetchJson<{
       accessToken: string;
       refreshToken: string;
     }>('/api/v1/auth/refresh', {
@@ -147,7 +118,7 @@ export async function refreshTokens(refreshToken: string): Promise<StoredTokens>
     await saveTokens(nextTokens);
     return nextTokens;
   } catch (err) {
-    await clearLocalAuthData();
+    await clearAllLocalSensitiveData();
     throw err;
   }
 }
@@ -156,13 +127,13 @@ export async function logoutAccount(): Promise<void> {
   const tokens = await loadTokens();
   try {
     if (tokens) {
-      await requestJson('/api/v1/auth/logout', {
+      await fetchJson('/api/v1/auth/logout', {
         method: 'POST',
         body: JSON.stringify({ refreshToken: tokens.refreshToken }),
       });
     }
   } finally {
-    await clearLocalAuthData();
+    await clearAllLocalSensitiveData();
   }
 }
 
@@ -311,8 +282,34 @@ export interface YearlyRentSummary {
   disclaimer: string;
 }
 
-export async function fetchPanelSummary(): Promise<PanelSummary> {
-  return authorizedJson<PanelSummary>('/api/v1/insights/panel');
+export async function fetchPanelSummary(signal?: AbortSignal): Promise<PanelSummary> {
+  const opts = signal !== undefined ? { signal } : {};
+  return authorizedJson<PanelSummary>('/api/v1/insights/panel', {}, opts);
+}
+
+export interface LeaseContractDetail {
+  id: string;
+  unitId: string;
+  tenancyId: string;
+  startDate: string;
+  endDate: string | null;
+  monthlyRentMinor: number;
+  currency: string;
+  paymentDay: number;
+  lifecycleStatus: LeaseLifecycleStatus;
+  version: number;
+}
+
+export async function fetchLeaseContract(
+  contractId: string,
+  signal?: AbortSignal,
+): Promise<LeaseContractDetail> {
+  const opts = signal !== undefined ? { signal } : {};
+  return authorizedJson<LeaseContractDetail>(
+    `/api/v1/lease-contracts/${encodeURIComponent(contractId)}`,
+    {},
+    opts,
+  );
 }
 
 export async function globalSearch(query: string): Promise<SearchHit[]> {

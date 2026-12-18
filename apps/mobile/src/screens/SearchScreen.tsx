@@ -14,7 +14,9 @@ import {
   typography,
 } from '../theme/tokens';
 
-export function SearchScreen(): React.JSX.Element {
+export function SearchScreen(props: {
+  onOpenContract?: (contractId: string) => void;
+}): React.JSX.Element {
   const colors = useColorScheme() === 'dark' ? darkColors : lightColors;
   const [query, setQuery] = useState('');
   const [recent, setRecent] = useState<string[]>([]);
@@ -61,7 +63,9 @@ export function SearchScreen(): React.JSX.Element {
       />
       {recent.length > 0 ? (
         <>
-          <Text style={[typography.caption, { color: colors.textSecondary }]}>{tr.search.recent}</Text>
+          <Text style={[typography.caption, { color: colors.textSecondary }]}>
+            {tr.search.recent}
+          </Text>
           {recent.map((item) => (
             <Pressable key={item} accessibilityRole="button" onPress={() => void runSearch(item)}>
               <Text style={[typography.body, { color: colors.accentPrimary }]}>{item}</Text>
@@ -72,11 +76,21 @@ export function SearchScreen(): React.JSX.Element {
       {errorText ? (
         <Text style={[typography.caption, { color: colors.statusDangerFg }]}>{errorText}</Text>
       ) : null}
+      {hits.length === 0 && query.trim().length > 0 && !errorText ? (
+        <Text style={[typography.body, { color: colors.textMuted }]}>{tr.search.empty}</Text>
+      ) : null}
       {hits.map((hit) => (
-        <View key={`${hit.type}:${hit.id}`}>
+        <Pressable
+          key={`${hit.type}:${hit.id}`}
+          accessibilityRole="button"
+          disabled={hit.type !== 'contract' || !props.onOpenContract}
+          onPress={() => {
+            if (hit.type === 'contract' && props.onOpenContract) props.onOpenContract(hit.id);
+          }}
+        >
           <Text style={[typography.label, { color: colors.textPrimary }]}>{hit.title}</Text>
           <Text style={[typography.caption, { color: colors.textSecondary }]}>{hit.subtitle}</Text>
-        </View>
+        </Pressable>
       ))}
     </View>
   );

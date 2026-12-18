@@ -3,6 +3,7 @@
     "name": "Kiracım",
     "slug": "kiracim",
     "version": "0.1.0",
+    "scheme": "kiracim",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -16,6 +17,6 @@
       "package": "com.kiracim.app",
       "allowBackup": false
     },
-    "plugins": ["expo-secure-store"]
+    "plugins": ["expo-secure-store", "expo-local-authentication"]
   }
 }

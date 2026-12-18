@@ -19,6 +19,10 @@ export async function loadRecentSearches(): Promise<string[]> {
   }
 }
 
+export async function clearRecentSearches(): Promise<void> {
+  await SecureStore.deleteItemAsync(RECENT_SEARCHES_KEY);
+}
+
 export async function rememberSearch(query: string): Promise<void> {
   const trimmed = query.trim();
   if (trimmed.length < 2) return;
