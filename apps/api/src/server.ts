@@ -19,7 +19,7 @@ async function start(): Promise<void> {
   const config = loadConfig();
   const pool = createDbPool(config.DATABASE_URL);
   const authRepo = new PgAuthRepository(pool);
-  const mailer = new ConsoleMailer(config.APP_ENV);
+  const mailer = new ConsoleMailer();
 
   const objectStorage =
     config.OBJECT_STORAGE_DRIVER === 'local'

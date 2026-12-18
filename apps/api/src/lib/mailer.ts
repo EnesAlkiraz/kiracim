@@ -10,17 +10,9 @@ export interface Mailer {
 }
 
 export class ConsoleMailer implements Mailer {
-  constructor(private readonly appEnv: string) {}
-
   async send(message: MailMessage): Promise<void> {
-    if (this.appEnv === 'local') {
-      console.warn(
-        `[DEV MAILER] purpose=${message.purpose} subject="${message.subject}" token=${message.token}`,
-      );
-      return Promise.resolve();
-    }
-    // Staging/Production ortamında loglarda asla ham token veya e-posta yazılmaz.
-    console.warn(`[MAILER] purpose=${message.purpose} queued`);
+    // Loglarda ham token veya alıcı e-postası yazılmaz (KVKK / Faz 09).
+    console.warn(`[MAILER] purpose=${message.purpose} subject="${message.subject}" queued`);
     return Promise.resolve();
   }
 }
