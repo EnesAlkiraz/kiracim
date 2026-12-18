@@ -6,6 +6,28 @@
     "scheme": "kiracim",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F8FAFC"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "Kiracım",
+      "shortName": "Kiracım",
+      "description": "Mülk ve kira yönetimi — mülkler, kiracılar, sözleşmeler ve hatırlatmalar tek yerde.",
+      "lang": "tr",
+      "scope": "/",
+      "themeColor": "#0F766E",
+      "backgroundColor": "#F8FAFC",
+      "display": "standalone",
+      "orientation": "portrait",
+      "startUrl": "/",
+      "preferRelatedApplications": false
+    },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.kiracim.app",
