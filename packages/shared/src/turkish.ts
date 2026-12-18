@@ -43,6 +43,12 @@ export function neutralizeFormulaText(value: string): string {
   return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
 }
 
+export function propertySearchText(parts: Array<string | null | undefined>): string {
+  return parts
+    .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+    .join(' ');
+}
+
 export function sanitizeCsvCell(value: string): string {
   const trimmed = value.replace(/\r?\n/g, ' ');
   const neutralized = /^[=+\-@\t\r]/.test(trimmed) ? `'${trimmed}` : trimmed;

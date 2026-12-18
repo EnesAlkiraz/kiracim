@@ -12,6 +12,7 @@ import {
   type UpsertIncreaseRuleInput,
 } from '@kiracim/shared';
 import { AppError } from '../../lib/app-error.js';
+import { bumpInsightsRevision } from '../insights/insights-revision.js';
 import type { LeaseContractRepository } from '../lease-contracts/lease-contract.repository.js';
 import { LeaseRuleError } from '../lease-contracts/lease-contract.repository.js';
 import {
@@ -63,14 +64,16 @@ export class RentScheduleService {
         monthlyRentMinor: contract.monthlyRentMinor,
         currency: contract.currency,
       });
-      return this.rentRepo.syncRentPeriods(actor, contractId, generated);
+      const items = await this.rentRepo.syncRentPeriods(actor, contractId, generated);
+      bumpInsightsRevision(actor.accountId);
+      return items;
     } catch (err) {
       this.mapError(err);
     }
   }
 
   listRentPeriods(actor: Actor, query: ListRentPeriodsQuery) {
-    return this.run(() => this.rentRepo.listRentPeriods(actor, query));
+    return this.run(actor, () => this.rentRepo.listRentPeriods(actor, query));
   }
 
   updateRentPeriodPayment(
@@ -79,14 +82,22 @@ export class RentScheduleService {
     periodId: string,
     input: UpdateRentPeriodPaymentInput,
   ) {
-    return this.run(() => this.rentRepo.updateRentPeriodPayment(actor, contractId, periodId, input));
+    return this.run(
+      actor,
+      () => this.rentRepo.updateRentPeriodPayment(actor, contractId, periodId, input),
+      true,
+    );
   }
 
   upsertIncreaseRule(actor: Actor, contractId: string, input: UpsertIncreaseRuleInput) {
-    return this.run(async () => {
-      await this.getActiveContract(actor, contractId);
-      return this.rentRepo.upsertIncreaseRule(actor, contractId, input);
-    });
+    return this.run(
+      actor,
+      async () => {
+        await this.getActiveContract(actor, contractId);
+        return this.rentRepo.upsertIncreaseRule(actor, contractId, input);
+      },
+      true,
+    );
   }
 
   async getIncreaseForecast(actor: Actor, contractId: string) {
@@ -133,7 +144,7 @@ export class RentScheduleService {
   }
 
   listIncreaseHistory(actor: Actor, contractId: string) {
-    return this.run(() => this.rentRepo.listIncreaseHistory(actor, contractId));
+    return this.run(actor, () => this.rentRepo.listIncreaseHistory(actor, contractId));
   }
 
   async approveIncreaseForecast(
@@ -156,7 +167,7 @@ export class RentScheduleService {
 
       await this.syncRentPeriods(actor, contractId);
 
-      return this.rentRepo.approveIncreaseForecast(
+      const approved = await this.rentRepo.approveIncreaseForecast(
         actor,
         contractId,
         input,
@@ -167,6 +178,8 @@ export class RentScheduleService {
         rule.clauseRef,
         rule.id,
       );
+      bumpInsightsRevision(actor.accountId);
+      return approved;
     } catch (err) {
       if (err instanceof AppError) throw err;
       this.mapError(err);
@@ -174,11 +187,11 @@ export class RentScheduleService {
   }
 
   getReminderPreferences(actor: Actor) {
-    return this.run(() => this.rentRepo.getReminderPreferences(actor));
+    return this.run(actor, () => this.rentRepo.getReminderPreferences(actor));
   }
 
   updateReminderPreferences(actor: Actor, input: ReminderPreferencesInput) {
-    return this.run(() => this.rentRepo.updateReminderPreferences(actor, input));
+    return this.run(actor, () => this.rentRepo.updateReminderPreferences(actor, input));
   }
 
   async processReminders(actor: Actor) {
@@ -214,24 +227,32 @@ export class RentScheduleService {
   }
 
   listNotifications(actor: Actor, query: ListInAppNotificationsQuery) {
-    return this.run(() => this.rentRepo.listNotifications(actor, query));
+    return this.run(actor, () => this.rentRepo.listNotifications(actor, query));
   }
 
   markNotificationRead(actor: Actor, notificationId: string) {
-    return this.run(() => this.rentRepo.markNotificationRead(actor, notificationId));
+    return this.run(actor, () => this.rentRepo.markNotificationRead(actor, notificationId));
   }
 
   snoozeNotification(actor: Actor, notificationId: string, snoozeUntil: string) {
-    return this.run(() => this.rentRepo.snoozeNotification(actor, notificationId, snoozeUntil));
+    return this.run(actor, () => this.rentRepo.snoozeNotification(actor, notificationId, snoozeUntil));
   }
 
   completeNotification(actor: Actor, notificationId: string) {
-    return this.run(() => this.rentRepo.completeNotification(actor, notificationId));
+    return this.run(actor, () => this.rentRepo.completeNotification(actor, notificationId));
   }
 
-  private async run<T>(fn: () => Promise<T>): Promise<T> {
+  private async run<T>(
+    actor: Actor,
+    fn: () => Promise<T>,
+    invalidateInsights = false,
+  ): Promise<T> {
     try {
-      return await fn();
+      const result = await fn();
+      if (invalidateInsights) {
+        bumpInsightsRevision(actor.accountId);
+      }
+      return result;
     } catch (err) {
       this.mapError(err);
     }

@@ -16,6 +16,7 @@ import type {
   UpdateUnitInput,
 } from '@kiracim/shared';
 import { AppError } from '../../lib/app-error.js';
+import { bumpInsightsRevision } from '../insights/insights-revision.js';
 import { parsePortfolioCsv } from './csv-import.js';
 import type { PortfolioRepository } from './portfolio.repository.js';
 import { PortfolioRuleError } from './portfolio.rules.js';
@@ -25,99 +26,103 @@ export class PortfolioService {
   constructor(private readonly repo: PortfolioRepository) {}
 
   createProperty(actor: Actor, input: CreatePropertyInput) {
-    return this.run(() => this.repo.createProperty(actor, input));
+    return this.run(actor, () => this.repo.createProperty(actor, input), true);
   }
 
   updateProperty(actor: Actor, propertyId: string, input: UpdatePropertyInput) {
-    return this.run(() => this.repo.updateProperty(actor, propertyId, input));
+    return this.run(actor, () => this.repo.updateProperty(actor, propertyId, input), true);
   }
 
   archiveProperty(actor: Actor, propertyId: string, version: number) {
-    return this.run(() => this.repo.archiveProperty(actor, propertyId, version));
+    return this.run(actor, () => this.repo.archiveProperty(actor, propertyId, version), true);
   }
 
   getProperty(actor: Actor, propertyId: string) {
-    return this.run(() => this.repo.getProperty(actor, propertyId));
+    return this.run(actor, () => this.repo.getProperty(actor, propertyId));
   }
 
   listProperties(actor: Actor, query: ListPropertiesQuery) {
-    return this.run(() => this.repo.listProperties(actor, query));
+    return this.run(actor, () => this.repo.listProperties(actor, query));
   }
 
   createUnit(actor: Actor, propertyId: string, input: CreateUnitInput) {
-    return this.run(() => this.repo.createUnit(actor, propertyId, input));
+    return this.run(actor, () => this.repo.createUnit(actor, propertyId, input), true);
   }
 
   updateUnit(actor: Actor, unitId: string, input: UpdateUnitInput) {
-    return this.run(() => this.repo.updateUnit(actor, unitId, input));
+    return this.run(actor, () => this.repo.updateUnit(actor, unitId, input), true);
   }
 
   archiveUnit(actor: Actor, unitId: string, version: number) {
-    return this.run(() => this.repo.archiveUnit(actor, unitId, version));
+    return this.run(actor, () => this.repo.archiveUnit(actor, unitId, version), true);
   }
 
   getUnit(actor: Actor, unitId: string) {
-    return this.run(() => this.repo.getUnit(actor, unitId));
+    return this.run(actor, () => this.repo.getUnit(actor, unitId));
   }
 
   listUnits(actor: Actor, query: ListUnitsQuery) {
-    return this.run(() => this.repo.listUnits(actor, query));
+    return this.run(actor, () => this.repo.listUnits(actor, query));
   }
 
   createDocument(actor: Actor, propertyId: string, input: CreatePropertyDocumentInput) {
-    return this.run(() => this.repo.createDocument(actor, propertyId, input));
+    return this.run(actor, () => this.repo.createDocument(actor, propertyId, input), true);
   }
 
   listDocuments(actor: Actor, propertyId: string) {
-    return this.run(() => this.repo.listDocuments(actor, propertyId));
+    return this.run(actor, () => this.repo.listDocuments(actor, propertyId));
   }
 
   archiveDocument(actor: Actor, propertyId: string, documentId: string, version: number) {
-    return this.run(() => this.repo.archiveDocument(actor, propertyId, documentId, version));
+    return this.run(
+      actor,
+      () => this.repo.archiveDocument(actor, propertyId, documentId, version),
+      true,
+    );
   }
 
   createTenant(actor: Actor, input: CreateTenantInput) {
-    return this.run(() => this.repo.createTenant(actor, input));
+    return this.run(actor, () => this.repo.createTenant(actor, input), true);
   }
 
   updateTenant(actor: Actor, tenantId: string, input: UpdateTenantInput) {
-    return this.run(() => this.repo.updateTenant(actor, tenantId, input));
+    return this.run(actor, () => this.repo.updateTenant(actor, tenantId, input), true);
   }
 
   archiveTenant(actor: Actor, tenantId: string, version: number) {
-    return this.run(() => this.repo.archiveTenant(actor, tenantId, version));
+    return this.run(actor, () => this.repo.archiveTenant(actor, tenantId, version), true);
   }
 
   getTenant(actor: Actor, tenantId: string) {
-    return this.run(() => this.repo.getTenant(actor, tenantId));
+    return this.run(actor, () => this.repo.getTenant(actor, tenantId));
   }
 
   listTenants(actor: Actor, query: ListTenantsQuery) {
-    return this.run(() => this.repo.listTenants(actor, query));
+    return this.run(actor, () => this.repo.listTenants(actor, query));
   }
 
   createTenancy(actor: Actor, input: CreateTenancyInput) {
-    return this.run(() => this.repo.createTenancy(actor, input));
+    return this.run(actor, () => this.repo.createTenancy(actor, input), true);
   }
 
   updateTenancy(actor: Actor, tenancyId: string, input: UpdateTenancyInput) {
-    return this.run(() => this.repo.updateTenancy(actor, tenancyId, input));
+    return this.run(actor, () => this.repo.updateTenancy(actor, tenancyId, input), true);
   }
 
   endTenancy(actor: Actor, tenancyId: string, input: EndTenancyInput) {
-    return this.run(() => this.repo.endTenancy(actor, tenancyId, input));
+    return this.run(actor, () => this.repo.endTenancy(actor, tenancyId, input), true);
   }
 
   archiveTenancy(actor: Actor, tenancyId: string, version: number) {
-    return this.run(() => this.repo.archiveTenancy(actor, tenancyId, version));
+    return this.run(actor, () => this.repo.archiveTenancy(actor, tenancyId, version), true);
   }
 
   getTenancy(actor: Actor, tenancyId: string) {
-    return this.run(() => this.repo.getTenancy(actor, tenancyId));
+    return this.run(actor, () => this.repo.getTenancy(actor, tenancyId));
   }
 
   listTenancies(actor: Actor, query: ListTenanciesQuery) {
-    return this.run(() => this.repo.listTenancies(actor, query));
+    return this.run(actor, () => this.repo.listTenancies(actor, query));
   }
 
   previewImport(csvContent: string) {
@@ -151,16 +156,20 @@ export class PortfolioService {
         details,
       );
     }
-    return this.run(() => this.repo.commitImport(actor, input.sourceName, parsed.drafts));
+    return this.run(actor, () => this.repo.commitImport(actor, input.sourceName, parsed.drafts), true);
   }
 
   rollbackImport(actor: Actor, batchId: string) {
-    return this.run(() => this.repo.rollbackImport(actor, batchId));
+    return this.run(actor, () => this.repo.rollbackImport(actor, batchId), true);
   }
 
-  private async run<T>(work: () => Promise<T>): Promise<T> {
+  private async run<T>(actor: Actor, work: () => Promise<T>, invalidateInsights = false): Promise<T> {
     try {
-      return await work();
+      const result = await work();
+      if (invalidateInsights) {
+        bumpInsightsRevision(actor.accountId);
+      }
+      return result;
     } catch (err) {
       if (err instanceof PortfolioRuleError) {
         if (err.kind === 'not_found') {

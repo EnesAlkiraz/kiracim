@@ -268,3 +268,92 @@ export async function revokeSession(sessionId: string): Promise<void> {
     method: 'DELETE',
   });
 }
+
+export interface PanelSummary {
+  totalProperties: number;
+  activeTenants: number;
+  totalUnits: number;
+  vacantUnits: number;
+  occupancyRatePercent: number;
+  monthlyExpectedRent: { currency: string; amountMinor: number }[];
+  monthlyRecordedRent: { currency: string; amountMinor: number }[];
+  priorityCards: {
+    kind: string;
+    title: string;
+    subtitle: string;
+    dueOrEventDate: string | null;
+  }[];
+  disclaimer: string;
+}
+
+export interface SearchHit {
+  type: 'property' | 'tenant' | 'contract';
+  id: string;
+  title: string;
+  subtitle: string;
+}
+
+export interface RentYieldRow {
+  propertyName: string;
+  unitLabel: string;
+  tenantName: string | null;
+  currentMonthlyRentMinor: number | null;
+  currency: string | null;
+  collectedYtdMinor: number;
+}
+
+export interface YearlyRentSummary {
+  year: number;
+  currency: string;
+  months: { month: number; expectedMinor: number; recordedMinor: number }[];
+  totalExpectedMinor: number;
+  totalRecordedMinor: number;
+  disclaimer: string;
+}
+
+export async function fetchPanelSummary(): Promise<PanelSummary> {
+  return authorizedJson<PanelSummary>('/api/v1/insights/panel');
+}
+
+export async function globalSearch(query: string): Promise<SearchHit[]> {
+  const data = await authorizedJson<{ items: SearchHit[] }>(
+    `/api/v1/insights/search?q=${encodeURIComponent(query)}&limit=20`,
+  );
+  return data.items;
+}
+
+export async function fetchRentYieldReport(year?: number): Promise<RentYieldRow[]> {
+  const qs = year ? `?year=${year}` : '';
+  const data = await authorizedJson<{ items: RentYieldRow[] }>(
+    `/api/v1/insights/reports/rent-yield${qs}`,
+  );
+  return data.items;
+}
+
+export async function fetchYearlySummary(currency = 'TRY'): Promise<YearlyRentSummary> {
+  return authorizedJson<YearlyRentSummary>(
+    `/api/v1/insights/reports/yearly-summary?currency=${encodeURIComponent(currency)}`,
+  );
+}
+
+export async function exportInsightsReport(
+  report: 'rent_yield' | 'yearly_summary',
+  format: 'csv' | 'json',
+): Promise<string> {
+  const tokens = await loadTokens();
+  if (!tokens) {
+    throw new ApiClientError(401, 'UNAUTHORIZED', 'Oturum bulunamadı.');
+  }
+  const res = await fetch(`${API_BASE_URL}/api/v1/insights/export`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${tokens.accessToken}`,
+    },
+    body: JSON.stringify({ report, format }),
+  });
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+  return res.text();
+}

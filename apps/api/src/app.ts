@@ -29,6 +29,8 @@ import { InMemoryContractFileRepository } from './modules/contract-files/in-memo
 import { MemoryObjectStorage, type ObjectStorage } from './modules/contract-files/object-storage.js';
 import { InMemoryPortfolioRepository } from './modules/portfolio/in-memory-portfolio.repository.js';
 import type { PortfolioRepository } from './modules/portfolio/portfolio.repository.js';
+import { registerInsightsRoutes } from './modules/insights/insights.routes.js';
+import { InsightsService } from './modules/insights/insights.service.js';
 import { registerPortfolioRoutes } from './modules/portfolio/portfolio.routes.js';
 import { PortfolioService } from './modules/portfolio/portfolio.service.js';
 import { createAuthGuard, registerAuthDecorator } from './plugins/auth-guard.js';
@@ -202,6 +204,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<FastifyInstance> {
     throw new Error('Kira takvimi deposu tanımlı değil.');
   }
   const rentSchedule = new RentScheduleService(rentScheduleRepo, leaseContractRepo);
+  const insights = new InsightsService(portfolioRepo, leaseContractRepo, rentScheduleRepo);
 
   registerAuthRoutes(app, authService, authenticateRequest);
   registerAccountRoutes(app, authService, authenticateRequest);
@@ -209,6 +212,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<FastifyInstance> {
   registerContractFileRoutes(app, contractFiles, authenticateRequest);
   registerLeaseContractRoutes(app, leaseContracts, authenticateRequest);
   registerRentScheduleRoutes(app, rentSchedule, authenticateRequest);
+  registerInsightsRoutes(app, insights, authenticateRequest);
 
   return app;
 }

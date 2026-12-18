@@ -11,7 +11,10 @@ import {
   View,
 } from 'react-native';
 import { tr } from '../locales/tr';
+import { DashboardScreen } from './DashboardScreen';
 import { PortfolioScreen } from './PortfolioScreen';
+import { ReportsScreen } from './ReportsScreen';
+import { SearchScreen } from './SearchScreen';
 import {
   ApiClientError,
   fetchProfile,
@@ -50,7 +53,9 @@ export function AuthScreen(): React.JSX.Element {
   const [errorText, setErrorText] = useState<string | null>(null);
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [section, setSection] = useState<'portfolio' | 'account'>('portfolio');
+  const [section, setSection] = useState<'dashboard' | 'search' | 'reports' | 'portfolio' | 'account'>(
+    'dashboard',
+  );
 
   async function loadSessionState(): Promise<void> {
     setSessionError(null);
@@ -173,38 +178,36 @@ export function AuthScreen(): React.JSX.Element {
           </View>
         ) : profile ? (
           <View style={styles.stack}>
-            <View style={styles.sessionRow}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={tr.portfolio.tabPortfolio}
-                onPress={() => setSection('portfolio')}
-              >
-                <Text
-                  style={[
-                    typography.label,
-                    {
-                      color: section === 'portfolio' ? colors.accentPrimary : colors.textSecondary,
-                    },
-                  ]}
+            <View style={[styles.sessionRow, styles.navWrap]}>
+              {(
+                [
+                  ['dashboard', tr.portfolio.tabDashboard],
+                  ['search', tr.portfolio.tabSearch],
+                  ['reports', tr.portfolio.tabReports],
+                  ['portfolio', tr.portfolio.tabPortfolio],
+                  ['account', tr.portfolio.tabAccount],
+                ] as const
+              ).map(([key, label]) => (
+                <Pressable
+                  key={key}
+                  accessibilityRole="button"
+                  accessibilityLabel={label}
+                  onPress={() => setSection(key)}
                 >
-                  {tr.portfolio.tabPortfolio}
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={tr.portfolio.tabAccount}
-                onPress={() => setSection('account')}
-              >
-                <Text
-                  style={[
-                    typography.label,
-                    { color: section === 'account' ? colors.accentPrimary : colors.textSecondary },
-                  ]}
-                >
-                  {tr.portfolio.tabAccount}
-                </Text>
-              </Pressable>
+                  <Text
+                    style={[
+                      typography.label,
+                      { color: section === key ? colors.accentPrimary : colors.textSecondary },
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              ))}
             </View>
+            {section === 'dashboard' ? <DashboardScreen /> : null}
+            {section === 'search' ? <SearchScreen /> : null}
+            {section === 'reports' ? <ReportsScreen /> : null}
             {section === 'portfolio' ? <PortfolioScreen /> : null}
             {section === 'account' ? (
               <View
@@ -488,6 +491,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: space[2],
+  },
+  navWrap: {
+    flexWrap: 'wrap',
+    borderWidth: 0,
+    paddingHorizontal: 0,
   },
   sessionInfo: {
     flex: 1,
