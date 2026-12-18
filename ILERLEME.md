@@ -13,7 +13,7 @@ Ajan: bu dosyayı oku, yalnızca istenen faz dosyasını aç. Bir faz bitince du
 | 07  | fazlar/FAZ-07-ANA-PANEL-RAPORLAR-VE-ARAMA.md                   | 06         | Doğrulama bekliyor |
 | 08  | fazlar/FAZ-08-MOBIL-DAYANIKLILIK-OFFLINE-VE-CIHAZ-GUVENLIGI.md | 04–07      | Tamamlandı         |
 | 09  | fazlar/FAZ-09-GUVENLIK-PERFORMANS-UYUMLULUK-VE-YAYIN.md        | 01–08      | Tamamlandı         |
-| 10  | fazlar/FAZ-10-YAYIN-SONRASI-IZLEME-VE-BAKIM.md                 | 09         | Başlamadı          |
+| 10  | fazlar/FAZ-10-YAYIN-SONRASI-IZLEME-VE-BAKIM.md                 | 09         | Tamamlandı         |
 
 Durum değerleri: Başlamadı · Devam ediyor · Doğrulama bekliyor · Tamamlandı
 
@@ -31,3 +31,8 @@ Durum değerleri: Başlamadı · Devam ediyor · Doğrulama bekliyor · Tamamlan
 - Faz 07 doğrulaması: `npm run build --workspace=@kiracim/shared` sonrası API entegrasyon testleri (`faz07-insights.integration.test.ts`); mobil panel/arama/rapor sekmeleri; PDF/arka plan export üretim ölçeği için sonraki iterasyon.
 - Faz 08: ADR-006/007, salt-okunur SecureStore önbelleği, ağ banner + HTTP retry/iptal, uygulama kilidi, `kiracim://contract` derin bağlantı, `locales/i18n.ts`. Mağaza/CI maddeleri (Sentry, force update, cihaz matrisi, FlashList) dokümante MVP dışı.
 - Faz 09 (lokal MVP): Güvenlik özeti `docs/faz-09-guvenlik-kontrol-notu.md`; Zod/route doğrulama, auth guard, rate limit, log redaksiyonu (mailer artık token loglamaz); `secret-scan` + `audit:deps` (yüksek 0). Yedek/rollback `docs/lokal-yedekleme-rollback.md`; KVKK taslak `docs/kvkk-gizlilik-taslagi.md`; `.env.example` `env.ts` ile hizalandı. Hesap silme/dışa aktarma API entegrasyon testleriyle doğrulandı. Yayın, yük testi, CI/CD, mağaza, VERBİS, pentest MVP dışı işaretlendi.
+- Faz 10 (lokal MVP): Üretim izleme, destek kanalı, analitik, bildirim açma oranı ölçümü ve mağaza yorum süreçleri **MVP dışı** olarak `fazlar/FAZ-10-…` içinde işaretlendi. Teslim çıktıları: `CHANGELOG.md` (v1.0.0 lokal özet + v1.1 adayları), README **Lokal Çalıştırma Rehberi** (`npm run dev` / adım adım).
+
+## Yol haritası durumu
+
+**FAZ-01 … FAZ-10** okul projesi lokal teslim kapsamında tamamlanmıştır (canlı yayın ve mağaza yok). Sunum için monorepo kökünde `npm run setup` ardından `npm run dev` yeterlidir; ayrıntılar `README.md` ve `CHANGELOG.md` içindedir.

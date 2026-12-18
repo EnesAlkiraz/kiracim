@@ -1,4 +1,4 @@
-git remote set-url origin https://github.com/EnesAlkiraz/kiracim.git# KİRACIM — Proje Yol Haritası (v2)
+# KİRACIM — Proje Yol Haritası (v2)
 
 Kiracım; birden fazla konut ve ticari mülkü, kiracıları, kira bedellerini, sözleşme PDF'lerini ve sözleşmeye bağlı hatırlatmaları (ör. "6 ayda bir +5.000 ₺ artış") tek panelden yönetmek için tasarlanan, mobil öncelikli bir uygulamadır.
 
@@ -13,6 +13,7 @@ fazlar/                        Her faz ayrı TODO dosyası (FAZ-01 … FAZ-10)
                                ui-design (yalnızca .tsx/.jsx dosyalarında)
 .agents/workflows/             /faz-baslat · /faz-bitir
 docs/DEGISIKLIK-NOTLARI.md     v1'e göre neyin düzeltildiği/eklendiği
+CHANGELOG.md                   v1.0.0 lokal MVP ve v1.1 adayları
 ```
 
 Kurallar ve ajan talimatları İngilizce yazıldı (daha az token, daha tutarlı uygulama); ajan size Türkçe yanıt verir.
@@ -53,3 +54,49 @@ Takvim bir tahmindir; gerçek süre ekip büyüklüğüne, teknik seçimlere ve 
 ## Önerilen varsayılan teknoloji (Faz 01'de ADR ile onaylanır)
 
 React Native + Expo + TypeScript · Node.js + TypeScript API · PostgreSQL (Row Level Security) · S3 uyumlu özel nesne depolama · pg-boss iş kuyruğu (ölçüm gerektirirse Redis) · FCM/APNs.
+
+## Lokal Çalıştırma Rehberi (sunum / hocaya teslim)
+
+Uygulama kodu monorepo kökünde (`package.json` olan dizin). Canlı sunucu veya mağaza gerekmez.
+
+### Gereksinimler
+
+- [Node.js](https://nodejs.org/) **22+** ve **npm 10+**
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (PostgreSQL ve MinIO konteynerleri)
+- İsteğe bağlı: [Expo Go](https://expo.dev/go) (telefon) veya Android emülatör / iOS simülatör
+
+### Tek komutla başlatma (önerilen)
+
+```bash
+cd Kiracim_Yol_Haritasi   # monorepo kökü
+npm run setup             # npm ci + @kiracim/shared derlemesi (ilk kurulum)
+npm run dev               # Docker up → migrate → seed → API + Expo
+```
+
+`npm run dev`, `.env` yoksa `.env.example` dosyasından oluşturur; API varsayılan olarak `http://localhost:3000` üzerinde çalışır.
+
+### Adım adım (ayrı terminaller)
+
+```bash
+docker compose up -d
+npm run build --workspace=@kiracim/shared
+npm run db:migrate
+npm run db:seed
+npm run dev:api      # terminal 1
+npm run dev:mobile   # terminal 2 — Expo menüsünden cihaz seçin
+```
+
+### Telefonda Expo Go
+
+`localhost` telefonda API’ye erişmez. Monorepo kökündeki `.env` içinde `EXPO_PUBLIC_API_URL` değerini geliştirme makinesinin LAN IP’si ile güncelleyin (ör. `http://192.168.1.42:3000`), ardından `npm run dev:mobile` ile yeniden başlatın. Bilgisayar ve telefon aynı Wi‑Fi ağında olmalıdır.
+
+### Hızlı doğrulama
+
+```bash
+npm run typecheck
+npm run test
+npm run audit:deps
+npm run secret-scan
+```
+
+Sürüm özeti ve gelecek işler: [`CHANGELOG.md`](CHANGELOG.md).
