@@ -1,12 +1,13 @@
 import * as LocalAuthentication from 'expo-local-authentication';
-import * as SecureStore from 'expo-secure-store';
+import {
+  deletePersistentItem,
+  getPersistentItem,
+  isWebPersistentStorage,
+  setPersistentItem,
+} from './persistent-storage';
 
 const APP_LOCK_KEY = 'kiracim_app_lock_v1';
 const LAST_UNLOCK_KEY = 'kiracim_app_lock_last_unlock';
-
-const STORE_OPTIONS: SecureStore.SecureStoreOptions = {
-  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
-};
 
 export interface AppLockSettings {
   enabled: boolean;
@@ -42,7 +43,7 @@ function parseSettings(raw: string): AppLockSettings {
 }
 
 export async function loadAppLockSettings(): Promise<AppLockSettings> {
-  const raw = await SecureStore.getItemAsync(APP_LOCK_KEY, STORE_OPTIONS);
+  const raw = await getPersistentItem(APP_LOCK_KEY);
   if (!raw) return DEFAULT_SETTINGS;
   return parseSettings(raw);
 }
@@ -54,17 +55,17 @@ export async function saveAppLockSettings(settings: AppLockSettings): Promise<vo
     lockAfterMinutes: settings.lockAfterMinutes,
     useBiometric: settings.useBiometric,
   };
-  await SecureStore.setItemAsync(APP_LOCK_KEY, JSON.stringify(next), STORE_OPTIONS);
+  await setPersistentItem(APP_LOCK_KEY, JSON.stringify(next));
 }
 
 export async function markUnlocked(): Promise<void> {
-  await SecureStore.setItemAsync(LAST_UNLOCK_KEY, new Date().toISOString(), STORE_OPTIONS);
+  await setPersistentItem(LAST_UNLOCK_KEY, new Date().toISOString());
 }
 
 export async function shouldRequireUnlock(): Promise<boolean> {
   const settings = await loadAppLockSettings();
   if (!settings.enabled || !settings.pin) return false;
-  const lastRaw = await SecureStore.getItemAsync(LAST_UNLOCK_KEY, STORE_OPTIONS);
+  const lastRaw = await getPersistentItem(LAST_UNLOCK_KEY);
   if (!lastRaw) return true;
   const last = Date.parse(lastRaw);
   if (Number.isNaN(last)) return true;
@@ -77,6 +78,7 @@ export function verifyPin(settings: AppLockSettings, candidate: string): boolean
 }
 
 export async function biometricUnlockAvailable(): Promise<boolean> {
+  if (isWebPersistentStorage()) return false;
   const compatible = await LocalAuthentication.hasHardwareAsync();
   if (!compatible) return false;
   const enrolled = await LocalAuthentication.isEnrolledAsync();
@@ -84,6 +86,7 @@ export async function biometricUnlockAvailable(): Promise<boolean> {
 }
 
 export async function authenticateWithBiometric(reason: string): Promise<boolean> {
+  if (isWebPersistentStorage()) return false;
   const result = await LocalAuthentication.authenticateAsync({
     promptMessage: reason,
     cancelLabel: 'İptal',
@@ -93,5 +96,5 @@ export async function authenticateWithBiometric(reason: string): Promise<boolean
 }
 
 export async function clearAppLockTimestamps(): Promise<void> {
-  await SecureStore.deleteItemAsync(LAST_UNLOCK_KEY);
+  await deletePersistentItem(LAST_UNLOCK_KEY);
 }

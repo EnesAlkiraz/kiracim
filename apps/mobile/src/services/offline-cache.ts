@@ -1,11 +1,11 @@
-import * as SecureStore from 'expo-secure-store';
 import type { PanelSummary, PropertySummary } from './api-client';
+import {
+  deletePersistentItem,
+  getPersistentItem,
+  setPersistentItem,
+} from './persistent-storage';
 
 const OFFLINE_SNAPSHOT_KEY = 'kiracim_offline_snapshot_v1';
-
-const STORE_OPTIONS: SecureStore.SecureStoreOptions = {
-  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
-};
 
 export interface ContractSummaryCache {
   id: string;
@@ -59,7 +59,7 @@ function parseSnapshot(raw: string): OfflineSnapshot | null {
 }
 
 export async function loadOfflineSnapshot(): Promise<OfflineSnapshot | null> {
-  const raw = await SecureStore.getItemAsync(OFFLINE_SNAPSHOT_KEY, STORE_OPTIONS);
+  const raw = await getPersistentItem(OFFLINE_SNAPSHOT_KEY);
   if (!raw) return null;
   return parseSnapshot(raw);
 }
@@ -78,7 +78,7 @@ export async function saveOfflinePanel(panel: PanelSummary): Promise<void> {
     panel,
     reminders: panel.priorityCards,
   };
-  await SecureStore.setItemAsync(OFFLINE_SNAPSHOT_KEY, JSON.stringify(next), STORE_OPTIONS);
+  await setPersistentItem(OFFLINE_SNAPSHOT_KEY, JSON.stringify(next));
 }
 
 export async function saveOfflineProperties(properties: PropertySummary[]): Promise<void> {
@@ -94,7 +94,7 @@ export async function saveOfflineProperties(properties: PropertySummary[]): Prom
     savedAt: new Date().toISOString(),
     properties,
   };
-  await SecureStore.setItemAsync(OFFLINE_SNAPSHOT_KEY, JSON.stringify(next), STORE_OPTIONS);
+  await setPersistentItem(OFFLINE_SNAPSHOT_KEY, JSON.stringify(next));
 }
 
 export async function rememberContractSummary(entry: ContractSummaryCache): Promise<void> {
@@ -112,9 +112,9 @@ export async function rememberContractSummary(entry: ContractSummaryCache): Prom
     savedAt: new Date().toISOString(),
     contracts: nextContracts,
   };
-  await SecureStore.setItemAsync(OFFLINE_SNAPSHOT_KEY, JSON.stringify(next), STORE_OPTIONS);
+  await setPersistentItem(OFFLINE_SNAPSHOT_KEY, JSON.stringify(next));
 }
 
 export async function clearOfflineCache(): Promise<void> {
-  await SecureStore.deleteItemAsync(OFFLINE_SNAPSHOT_KEY);
+  await deletePersistentItem(OFFLINE_SNAPSHOT_KEY);
 }

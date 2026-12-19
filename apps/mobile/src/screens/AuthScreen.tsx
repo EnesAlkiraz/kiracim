@@ -37,7 +37,7 @@ import {
   type AccountProfile,
   type SessionSummary,
 } from '../services/api-client';
-import { loadTokens } from '../services/secure-storage';
+import { clearLocalAuthData, loadTokens } from '../services/secure-storage';
 import {
   borderWidth,
   darkColors,
@@ -104,9 +104,15 @@ export function AuthScreen(): React.JSX.Element {
     } catch (err) {
       setProfile(null);
       setSessions([]);
-      if (!(err instanceof ApiClientError && err.status === 401)) {
-        setSessionError(tr.auth.sessionLoadError);
+      if (err instanceof ApiClientError && err.status === 401) {
+        await clearLocalAuthData().catch(() => undefined);
+        return;
       }
+      if (err instanceof ApiClientError) {
+        setSessionError(tr.auth.sessionLoadError);
+        return;
+      }
+      await clearLocalAuthData().catch(() => undefined);
     } finally {
       setInitializing(false);
     }

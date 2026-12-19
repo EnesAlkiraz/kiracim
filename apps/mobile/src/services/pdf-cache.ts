@@ -1,10 +1,10 @@
-import * as SecureStore from 'expo-secure-store';
+import {
+  deletePersistentItem,
+  getPersistentItem,
+  setPersistentItem,
+} from './persistent-storage';
 
 const PDF_METADATA_KEY = 'kiracim_pdf_cache_metadata_v1';
-
-const STORE_OPTIONS: SecureStore.SecureStoreOptions = {
-  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
-};
 
 export interface PdfCacheEntry {
   contractId: string;
@@ -31,7 +31,7 @@ function parseEntries(raw: string): PdfCacheEntry[] {
 }
 
 export async function listPdfCacheEntries(): Promise<PdfCacheEntry[]> {
-  const raw = await SecureStore.getItemAsync(PDF_METADATA_KEY, STORE_OPTIONS);
+  const raw = await getPersistentItem(PDF_METADATA_KEY);
   if (!raw) return [];
   return parseEntries(raw);
 }
@@ -42,9 +42,9 @@ export async function registerPdfCacheEntry(entry: PdfCacheEntry): Promise<void>
     0,
     20,
   );
-  await SecureStore.setItemAsync(PDF_METADATA_KEY, JSON.stringify(next), STORE_OPTIONS);
+  await setPersistentItem(PDF_METADATA_KEY, JSON.stringify(next));
 }
 
 export async function clearPdfCacheMetadata(): Promise<void> {
-  await SecureStore.deleteItemAsync(PDF_METADATA_KEY);
+  await deletePersistentItem(PDF_METADATA_KEY);
 }

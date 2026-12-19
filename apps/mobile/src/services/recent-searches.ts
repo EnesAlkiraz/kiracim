@@ -1,14 +1,14 @@
-import * as SecureStore from 'expo-secure-store';
+import {
+  deletePersistentItem,
+  getPersistentItem,
+  setPersistentItem,
+} from './persistent-storage';
 
 const RECENT_SEARCHES_KEY = 'kiracim_recent_searches';
 const MAX_RECENT = 8;
 
-const STORE_OPTIONS: SecureStore.SecureStoreOptions = {
-  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
-};
-
 export async function loadRecentSearches(): Promise<string[]> {
-  const raw = await SecureStore.getItemAsync(RECENT_SEARCHES_KEY, STORE_OPTIONS);
+  const raw = await getPersistentItem(RECENT_SEARCHES_KEY);
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -20,7 +20,7 @@ export async function loadRecentSearches(): Promise<string[]> {
 }
 
 export async function clearRecentSearches(): Promise<void> {
-  await SecureStore.deleteItemAsync(RECENT_SEARCHES_KEY);
+  await deletePersistentItem(RECENT_SEARCHES_KEY);
 }
 
 export async function rememberSearch(query: string): Promise<void> {
@@ -29,5 +29,5 @@ export async function rememberSearch(query: string): Promise<void> {
   const safe = trimmed.slice(0, 80);
   const current = await loadRecentSearches();
   const next = [safe, ...current.filter((item) => item !== safe)].slice(0, MAX_RECENT);
-  await SecureStore.setItemAsync(RECENT_SEARCHES_KEY, JSON.stringify(next), STORE_OPTIONS);
+  await setPersistentItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
 }
