@@ -15,7 +15,7 @@ import { DashboardScreen } from './DashboardScreen';
 import { PortfolioScreen } from './PortfolioScreen';
 import { ReportsScreen } from './ReportsScreen';
 import { SearchScreen } from './SearchScreen';
-import { fetchProfile, type AccountProfile } from '../services/api-client';
+import { fetchProfile, subscribeLocalData, type AccountProfile } from '../services/api-client';
 import { ensureLocalDatabase } from '../services/local-data-store';
 import { useColors } from '../theme/useColors';
 import { space, typography } from '../theme/tokens';
@@ -44,6 +44,8 @@ export function AuthScreen(): React.JSX.Element {
   const [profileEmail, setProfileEmail] = useState('');
   const [pendingAddProperty, setPendingAddProperty] = useState(false);
   const [dashboardKey, setDashboardKey] = useState(0);
+  const [pendingPropertyId, setPendingPropertyId] = useState<string | null>(null);
+  const [pendingTenantId, setPendingTenantId] = useState<string | null>(null);
 
   const openContract = useCallback((contractId: string) => {
     setOpenContractId(contractId);
@@ -69,6 +71,12 @@ export function AuthScreen(): React.JSX.Element {
 
   useEffect(() => {
     void loadLocalShell().finally(() => setInitializing(false));
+  }, []);
+
+  useEffect(() => {
+    return subscribeLocalData(() => {
+      setDashboardKey((value) => value + 1);
+    });
   }, []);
 
   useEffect(() => {
@@ -103,13 +111,33 @@ export function AuthScreen(): React.JSX.Element {
                   }}
                 />
               ) : null}
-              {section === 'search' ? <SearchScreen onOpenContract={openContract} /> : null}
-              {section === 'reports' ? <ReportsScreen /> : null}
+              {section === 'search' ? (
+                <SearchScreen
+                  refreshKey={dashboardKey}
+                  onOpenContract={openContract}
+                  onOpenProperty={(propertyId) => {
+                    setPendingPropertyId(propertyId);
+                    setSection('portfolio');
+                  }}
+                  onOpenTenant={(tenantId) => {
+                    setPendingTenantId(tenantId);
+                    setSection('portfolio');
+                  }}
+                />
+              ) : null}
+              {section === 'reports' ? <ReportsScreen refreshKey={dashboardKey} /> : null}
               {section === 'portfolio' ? (
                 <PortfolioScreen
                   onOpenContract={openContract}
+                  refreshKey={dashboardKey}
                   openAddProperty={pendingAddProperty}
                   onAddPropertyConsumed={() => setPendingAddProperty(false)}
+                  openPropertyId={pendingPropertyId}
+                  openTenantId={pendingTenantId}
+                  onOpenConsumed={() => {
+                    setPendingPropertyId(null);
+                    setPendingTenantId(null);
+                  }}
                 />
               ) : null}
               {section === 'account' ? (

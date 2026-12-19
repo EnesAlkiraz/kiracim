@@ -22,6 +22,16 @@ export interface AccountProfile {
   accountStatus: string;
 }
 
+export type PropertyKind = 'house' | 'apartment' | 'shop';
+export type PropertyStatus = 'rented' | 'vacant' | 'renovation';
+
+export interface MaintenanceNote {
+  id: string;
+  text: string;
+  done: boolean;
+  createdAt: string;
+}
+
 export interface PropertySummary {
   id: string;
   name: string;
@@ -29,6 +39,16 @@ export interface PropertySummary {
   district: string;
   ageYears: number | null;
   version: number;
+  kind: PropertyKind;
+  status: PropertyStatus;
+  monthlyRentMinor: number;
+  duesMinor: number;
+  depositMinor: number;
+  paymentDay: number;
+  notes: string;
+  tenantId: string | null;
+  tenantName: string | null;
+  maintenanceNotes: MaintenanceNote[];
 }
 
 export interface UnitSummary {
@@ -44,6 +64,12 @@ export interface TenantSummary {
   fullName: string;
   phone: string | null;
   version: number;
+  email: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  propertyId: string | null;
+  propertyName: string | null;
+  monthlyRentMinor: number | null;
 }
 
 export interface PanelSummary {
@@ -52,6 +78,8 @@ export interface PanelSummary {
   totalUnits: number;
   vacantUnits: number;
   occupancyRatePercent: number;
+  renovationProperties: number;
+  vacantProperties: number;
   monthlyExpectedRent: { currency: string; amountMinor: number }[];
   monthlyRecordedRent: { currency: string; amountMinor: number }[];
   priorityCards: {
@@ -64,10 +92,12 @@ export interface PanelSummary {
 }
 
 export interface SearchHit {
-  type: 'property' | 'tenant' | 'contract';
+  type: 'property' | 'tenant' | 'contract' | 'rent';
   id: string;
   title: string;
   subtitle: string;
+  propertyId?: string;
+  tenantId?: string;
 }
 
 export interface RentYieldRow {

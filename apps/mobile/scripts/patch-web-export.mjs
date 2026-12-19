@@ -20,6 +20,8 @@ copyIfPresent(path.join(publicDir, 'assets', 'icon-192.png'), path.join(dist, 'a
 copyIfPresent(path.join(publicDir, 'assets', 'icon-512.png'), path.join(dist, 'assets', 'icon-512.png'));
 copyIfPresent(path.join(publicDir, 'assets', 'icon.png'), path.join(dist, 'assets', 'icon.png'));
 copyIfPresent(path.join(root, 'assets', 'favicon.png'), path.join(dist, 'favicon.png'));
+copyIfPresent(path.join(root, 'assets', 'apple-touch-icon.png'), path.join(dist, 'apple-touch-icon.png'));
+copyIfPresent(path.join(root, 'assets', 'icon.png'), path.join(dist, 'assets', 'icon.png'));
 
 const pwaHead = [
   '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, shrink-to-fit=no" />',

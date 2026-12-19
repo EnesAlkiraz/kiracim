@@ -27,6 +27,8 @@ const panel: PanelSummary = {
   totalUnits: 2,
   vacantUnits: 1,
   occupancyRatePercent: 50,
+  renovationProperties: 0,
+  vacantProperties: 1,
   monthlyExpectedRent: [{ currency: 'TRY', amountMinor: 100_00 }],
   monthlyRecordedRent: [],
   priorityCards: [

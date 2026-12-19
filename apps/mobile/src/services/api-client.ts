@@ -4,6 +4,9 @@ import type {
   AccountProfile,
   LeaseContractDetail,
   PanelSummary,
+  MaintenanceNote,
+  PropertyKind,
+  PropertyStatus,
   PropertySummary,
   RentPeriodSummary,
   RentYieldRow,
@@ -14,22 +17,27 @@ import type {
   YearlyRentSummary,
 } from './domain-types';
 import {
+  addLocalMaintenanceNote,
   archiveLocalContract,
   archiveLocalProperty,
   archiveLocalTenant,
   archiveLocalUnit,
+  assignLocalTenantToProperty,
   createLocalContract,
   createLocalProperty,
   createLocalTenant,
   createLocalUnit,
+  deleteLocalMaintenanceNote,
   ensureLocalDatabase,
   exportLocalRentYield,
   getLocalContract,
   getLocalProperty,
+  getLocalPropertyRentStatus,
   getLocalPanelSummary,
   getLocalProfile,
   getLocalRentYieldReport,
   getLocalSessions,
+  getLocalTenant,
   getLocalYearlySummary,
   listLocalContractsForUnit,
   listLocalProperties,
@@ -40,11 +48,16 @@ import {
   markLocalRentPeriodPaid,
   registerLocalAccount,
   resetLocalDatabase,
+  setLocalPropertyRentPaid,
+  subscribeLocalData,
+  toggleLocalMaintenanceNote,
+  unassignLocalTenantFromProperty,
   updateLocalContract,
   updateLocalProfile,
   updateLocalProperty,
   updateLocalTenant,
   updateLocalUnit,
+  type PropertyRentStatus,
 } from './local-data-store';
 import type { StoredTokens } from './secure-storage';
 
@@ -53,6 +66,10 @@ export type {
   AccountProfile,
   LeaseContractDetail,
   PanelSummary,
+  MaintenanceNote,
+  PropertyKind,
+  PropertyRentStatus,
+  PropertyStatus,
   PropertySummary,
   RentPeriodSummary,
   RentYieldRow,
@@ -62,6 +79,8 @@ export type {
   UnitSummary,
   YearlyRentSummary,
 };
+
+export { subscribeLocalData };
 
 function wrap<T>(fn: () => Promise<T>): Promise<T> {
   return fn().catch((err: unknown) => {
@@ -118,6 +137,10 @@ export async function getProperty(
   return wrap(() => getLocalProperty(id));
 }
 
+export async function getTenant(id: string): Promise<TenantSummary> {
+  return wrap(() => getLocalTenant(id));
+}
+
 export async function listProperties(query: string): Promise<PropertySummary[]> {
   return listLocalProperties(query);
 }
@@ -127,6 +150,13 @@ export async function createProperty(input: {
   addressLine: string;
   city: string;
   district: string;
+  kind?: PropertyKind;
+  status?: PropertyStatus;
+  monthlyRentMinor?: number;
+  duesMinor?: number;
+  depositMinor?: number;
+  paymentDay?: number;
+  notes?: string;
 }): Promise<PropertySummary> {
   return wrap(() => createLocalProperty(input));
 }
@@ -139,10 +169,58 @@ export async function updateProperty(
     city: string;
     district: string;
     ageYears: number | null;
+    kind: PropertyKind;
+    status: PropertyStatus;
+    monthlyRentMinor: number;
+    duesMinor: number;
+    depositMinor: number;
+    paymentDay: number;
+    notes: string;
   }>,
   version: number,
 ): Promise<PropertySummary> {
   return wrap(() => updateLocalProperty(id, input, version));
+}
+
+export async function assignTenantToProperty(
+  propertyId: string,
+  tenantId: string,
+  startDate?: string,
+): Promise<PropertySummary> {
+  return wrap(() => assignLocalTenantToProperty(propertyId, tenantId, startDate));
+}
+
+export async function unassignTenantFromProperty(propertyId: string): Promise<PropertySummary> {
+  return wrap(() => unassignLocalTenantFromProperty(propertyId));
+}
+
+export async function addMaintenanceNote(propertyId: string, text: string): Promise<PropertySummary> {
+  return wrap(() => addLocalMaintenanceNote(propertyId, text));
+}
+
+export async function toggleMaintenanceNote(
+  propertyId: string,
+  noteId: string,
+): Promise<PropertySummary> {
+  return wrap(() => toggleLocalMaintenanceNote(propertyId, noteId));
+}
+
+export async function deleteMaintenanceNote(
+  propertyId: string,
+  noteId: string,
+): Promise<PropertySummary> {
+  return wrap(() => deleteLocalMaintenanceNote(propertyId, noteId));
+}
+
+export async function getPropertyRentStatus(propertyId: string): Promise<PropertyRentStatus> {
+  return wrap(() => getLocalPropertyRentStatus(propertyId));
+}
+
+export async function setPropertyRentPaid(
+  propertyId: string,
+  paid: boolean,
+): Promise<PropertyRentStatus> {
+  return wrap(() => setLocalPropertyRentPaid(propertyId, paid));
 }
 
 export async function archiveProperty(id: string, version: number): Promise<void> {
@@ -176,13 +254,24 @@ export async function listTenants(query: string): Promise<TenantSummary[]> {
 export async function createTenant(input: {
   fullName: string;
   phone?: string;
+  email?: string;
+  startDate?: string;
+  endDate?: string | null;
+  propertyId?: string | null;
 }): Promise<TenantSummary> {
   return wrap(() => createLocalTenant(input));
 }
 
 export async function updateTenant(
   id: string,
-  input: { fullName?: string; phone?: string | null },
+  input: {
+    fullName?: string;
+    phone?: string | null;
+    email?: string | null;
+    startDate?: string | null;
+    endDate?: string | null;
+    propertyId?: string | null;
+  },
   version: number,
 ): Promise<TenantSummary> {
   return wrap(() => updateLocalTenant(id, input, version));

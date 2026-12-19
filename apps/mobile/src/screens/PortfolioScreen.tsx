@@ -2,94 +2,98 @@ import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { formatMoneyTr } from '@kiracim/shared';
 import { EmptyState } from '../components/EmptyState';
 import { FormSheet } from '../components/FormSheet';
+import { PropertyDetailSheet } from '../components/PropertyDetailSheet';
 import { loadOfflineSnapshot, saveOfflineProperties } from '../services/offline-cache';
 import { tr } from '../locales/tr';
 import {
   ApiClientError,
   archiveProperty,
   archiveTenant,
-  archiveUnit,
-  createLeaseContract,
   createProperty,
   createTenant,
-  createUnit,
   getProperty,
-  listContractsForUnit,
+  getTenant,
   listProperties,
   listTenants,
-  listUnits,
   updateProperty,
   updateTenant,
-  updateUnit,
-  type LeaseContractDetail,
+  type PropertyKind,
+  type PropertyStatus,
   type PropertySummary,
   type TenantSummary,
-  type UnitSummary,
 } from '../services/api-client';
 import { useColors } from '../theme/useColors';
 import { layout, radius, space, touchTarget, typography } from '../theme/tokens';
 
-type SheetKind = 'property' | 'tenant' | 'unit' | 'contract' | null;
+type SheetKind = 'property' | 'tenant' | null;
+
+function parseMajor(value: string): number {
+  const parsed = Number.parseFloat(value.replace(',', '.'));
+  if (!Number.isFinite(parsed) || parsed < 0) return 0;
+  return Math.round(parsed * 100);
+}
+
+function kindLabel(kind: PropertyKind): string {
+  if (kind === 'house') return tr.portfolio.kindHouse;
+  if (kind === 'shop') return tr.portfolio.kindShop;
+  return tr.portfolio.kindApartment;
+}
+
+function statusLabel(status: PropertyStatus): string {
+  if (status === 'rented') return tr.portfolio.occupied;
+  if (status === 'renovation') return tr.portfolio.renovation;
+  return tr.portfolio.vacant;
+}
 
 export function PortfolioScreen(props: {
   onOpenContract?: (contractId: string) => void;
   openAddProperty?: boolean;
   onAddPropertyConsumed?: () => void;
+  refreshKey?: number;
+  openPropertyId?: string | null;
+  openTenantId?: string | null;
+  onOpenConsumed?: () => void;
 }): React.JSX.Element {
   const colors = useColors();
   const [tab, setTab] = useState<'properties' | 'tenants'>('properties');
   const [query, setQuery] = useState('');
   const [properties, setProperties] = useState<PropertySummary[]>([]);
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
-  const [units, setUnits] = useState<UnitSummary[]>([]);
-  const [contracts, setContracts] = useState<LeaseContractDetail[]>([]);
-  const [occupancy, setOccupancy] = useState<Record<string, 'occupied' | 'vacant'>>({});
-  const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(null);
-  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
+  const [detailPropertyId, setDetailPropertyId] = useState<string | null>(null);
   const [editingPropertyId, setEditingPropertyId] = useState<string | null>(null);
   const [editingTenantId, setEditingTenantId] = useState<string | null>(null);
-  const [editingUnitId, setEditingUnitId] = useState<string | null>(null);
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [district, setDistrict] = useState('');
+  const [kind, setKind] = useState<PropertyKind>('apartment');
+  const [status, setStatus] = useState<PropertyStatus>('vacant');
+  const [rent, setRent] = useState('');
+  const [dues, setDues] = useState('');
+  const [deposit, setDeposit] = useState('');
+  const [paymentDay, setPaymentDay] = useState('1');
+  const [notes, setNotes] = useState('');
   const [phone, setPhone] = useState('');
-  const [unitNumber, setUnitNumber] = useState('');
-  const [contractStart, setContractStart] = useState('');
-  const [contractRent, setContractRent] = useState('');
-  const [contractPaymentDay, setContractPaymentDay] = useState('5');
-  const [contractTenantId, setContractTenantId] = useState<string | null>(null);
+  const [email, setEmail] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [linkedPropertyId, setLinkedPropertyId] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   async function reload(): Promise<void> {
     setErrorText(null);
     try {
-      if (tab === 'properties') {
-        const rows = await listProperties(query.trim());
-        setProperties(rows);
-        await saveOfflineProperties(rows);
-        setTenants(await listTenants(''));
-        const nextOccupancy: Record<string, 'occupied' | 'vacant'> = {};
-        for (const property of rows) {
-          const unitRows = await listUnits(property.id);
-          nextOccupancy[property.id] = unitRows.some((unit) => unit.occupancyStatus === 'occupied')
-            ? 'occupied'
-            : 'vacant';
-        }
-        setOccupancy(nextOccupancy);
-        if (selectedPropertyId) {
-          const unitRows = await listUnits(selectedPropertyId);
-          setUnits(unitRows);
-          if (selectedUnitId) {
-            setContracts(await listContractsForUnit(selectedUnitId));
-          }
-        }
-      } else {
-        setTenants(await listTenants(query.trim()));
-      }
+      const [propertyRows, tenantRows] = await Promise.all([
+        listProperties(tab === 'properties' ? query.trim() : ''),
+        listTenants(tab === 'tenants' ? query.trim() : ''),
+      ]);
+      setProperties(propertyRows);
+      setTenants(tenantRows);
+      if (tab === 'properties') await saveOfflineProperties(propertyRows);
     } catch (err) {
       if (tab === 'properties') {
         const snapshot = await loadOfflineSnapshot();
@@ -105,7 +109,7 @@ export function PortfolioScreen(props: {
 
   useEffect(() => {
     void reload();
-  }, [tab]);
+  }, [tab, query, props.refreshKey]);
 
   useEffect(() => {
     if (props.openAddProperty) {
@@ -115,16 +119,40 @@ export function PortfolioScreen(props: {
     }
   }, [props.openAddProperty]);
 
+  useEffect(() => {
+    if (props.openPropertyId) {
+      setTab('properties');
+      setDetailPropertyId(props.openPropertyId);
+      props.onOpenConsumed?.();
+    }
+    if (props.openTenantId) {
+      setTab('tenants');
+      void getTenant(props.openTenantId)
+        .then((tenant) => beginEditTenant(tenant))
+        .catch(() => undefined);
+      props.onOpenConsumed?.();
+    }
+  }, [props.openPropertyId, props.openTenantId]);
+
   function resetForm(): void {
     setName('');
     setAddress('');
     setCity('');
     setDistrict('');
+    setKind('apartment');
+    setStatus('vacant');
+    setRent('');
+    setDues('');
+    setDeposit('');
+    setPaymentDay('1');
+    setNotes('');
     setPhone('');
-    setUnitNumber('');
+    setEmail('');
+    setStartDate('');
+    setEndDate('');
+    setLinkedPropertyId(null);
     setEditingPropertyId(null);
     setEditingTenantId(null);
-    setEditingUnitId(null);
   }
 
   function closeSheet(): void {
@@ -143,68 +171,61 @@ export function PortfolioScreen(props: {
   }
 
   async function saveProperty(): Promise<void> {
+    const day = Number.parseInt(paymentDay, 10);
+    const payload = {
+      name,
+      addressLine: address,
+      city,
+      district,
+      kind,
+      status,
+      monthlyRentMinor: parseMajor(rent),
+      duesMinor: parseMajor(dues),
+      depositMinor: parseMajor(deposit),
+      paymentDay: Number.isFinite(day) ? day : 1,
+      notes,
+    };
     if (editingPropertyId) {
-      const current = properties.find((p) => p.id === editingPropertyId);
-      if (!current) return;
-      await updateProperty(
-        editingPropertyId,
-        { name, addressLine: address, city, district },
-        current.version,
-      );
+      const current = properties.find((item) => item.id === editingPropertyId);
+      const version = current?.version ?? (await getProperty(editingPropertyId)).version;
+      await updateProperty(editingPropertyId, payload, version);
       setEditingPropertyId(null);
     } else {
-      await createProperty({ name, addressLine: address, city, district });
+      await createProperty(payload);
     }
     closeSheet();
     await reload();
   }
 
   async function saveTenant(): Promise<void> {
+    const payload = {
+      fullName: name,
+      ...(phone.trim() ? { phone: phone.trim() } : {}),
+      ...(email.trim() ? { email: email.trim() } : {}),
+      ...(startDate.trim() ? { startDate: startDate.trim() } : {}),
+      endDate: endDate.trim() || null,
+      propertyId: linkedPropertyId,
+    };
     if (editingTenantId) {
-      const current = tenants.find((t) => t.id === editingTenantId);
+      const current = tenants.find((item) => item.id === editingTenantId);
       if (!current) return;
       await updateTenant(
         editingTenantId,
-        phone.trim() ? { fullName: name, phone: phone.trim() } : { fullName: name, phone: null },
+        {
+          fullName: name,
+          phone: phone.trim() ? phone.trim() : null,
+          email: email.trim() ? email.trim() : null,
+          startDate: startDate.trim() || null,
+          endDate: endDate.trim() || null,
+          propertyId: linkedPropertyId,
+        },
         current.version,
       );
       setEditingTenantId(null);
     } else {
-      await createTenant(phone.trim() ? { fullName: name, phone: phone.trim() } : { fullName: name });
+      await createTenant(payload);
     }
     closeSheet();
-    await reload();
-  }
-
-  async function saveUnit(): Promise<void> {
-    if (!selectedPropertyId) return;
-    if (editingUnitId) {
-      const current = units.find((u) => u.id === editingUnitId);
-      if (!current) return;
-      await updateUnit(editingUnitId, unitNumber, current.version);
-      setEditingUnitId(null);
-    } else {
-      await createUnit(selectedPropertyId, unitNumber);
-    }
-    closeSheet();
-    await reload();
-  }
-
-  async function saveContract(): Promise<void> {
-    if (!selectedUnitId || !contractTenantId) return;
-    const rent = Number.parseFloat(contractRent.replace(',', '.'));
-    if (!Number.isFinite(rent) || rent <= 0) return;
-    const day = Number.parseInt(contractPaymentDay, 10);
-    await createLeaseContract({
-      unitId: selectedUnitId,
-      tenantId: contractTenantId,
-      startDate: contractStart.trim() || new Date().toISOString().slice(0, 10),
-      monthlyRentMinor: Math.round(rent * 100),
-      paymentDay: Number.isFinite(day) ? day : 5,
-    });
-    setContractRent('');
-    setContractStart('');
-    setSheet(null);
     await reload();
   }
 
@@ -213,7 +234,13 @@ export function PortfolioScreen(props: {
     setName(item.name);
     setCity(item.city);
     setDistrict(item.district);
-    setSelectedPropertyId(item.id);
+    setKind(item.kind);
+    setStatus(item.status);
+    setRent(String(item.monthlyRentMinor / 100));
+    setDues(String(item.duesMinor / 100));
+    setDeposit(String(item.depositMinor / 100));
+    setPaymentDay(String(item.paymentDay));
+    setNotes(item.notes);
     setSheet('property');
     void getProperty(item.id)
       .then((detail) => setAddress(detail.addressLine))
@@ -224,6 +251,10 @@ export function PortfolioScreen(props: {
     setEditingTenantId(item.id);
     setName(item.fullName);
     setPhone(item.phone ?? '');
+    setEmail(item.email ?? '');
+    setStartDate(item.startDate ?? '');
+    setEndDate(item.endDate ?? '');
+    setLinkedPropertyId(item.propertyId);
     setSheet('tenant');
   }
 
@@ -288,7 +319,6 @@ export function PortfolioScreen(props: {
             accessibilityLabel={tr.portfolio.searchPlaceholder}
             value={query}
             onChangeText={setQuery}
-            onSubmitEditing={() => void reload()}
             placeholder={tr.portfolio.searchPlaceholder}
             placeholderTextColor={colors.textMuted}
             style={[styles.searchInput, { color: colors.textPrimary }]}
@@ -303,20 +333,13 @@ export function PortfolioScreen(props: {
           <>
             {properties.length === 0 ? <EmptyState message={tr.portfolio.emptyProperties} /> : null}
             {properties.map((item) => {
-              const occupied = occupancy[item.id] === 'occupied';
-              const selected = selectedPropertyId === item.id;
+              const rented = item.status === 'rented';
+              const renovation = item.status === 'renovation';
               return (
                 <View key={item.id} style={[styles.card, { backgroundColor: colors.bgSurface }]}>
                   <Pressable
                     accessibilityRole="button"
-                    onPress={() =>
-                      void listUnits(item.id).then((rows) => {
-                        setSelectedPropertyId(item.id);
-                        setSelectedUnitId(null);
-                        setUnits(rows);
-                        setContracts([]);
-                      })
-                    }
+                    onPress={() => setDetailPropertyId(item.id)}
                     style={styles.cardMain}
                   >
                     <View style={styles.cardTitleRow}>
@@ -327,9 +350,11 @@ export function PortfolioScreen(props: {
                         style={[
                           styles.badge,
                           {
-                            backgroundColor: occupied
+                            backgroundColor: rented
                               ? colors.statusSuccessBg
-                              : colors.statusWarningBg,
+                              : renovation
+                                ? colors.statusInfoBg
+                                : colors.statusWarningBg,
                           },
                         ]}
                       >
@@ -337,17 +362,24 @@ export function PortfolioScreen(props: {
                           style={[
                             typography.caption,
                             {
-                              color: occupied ? colors.statusSuccessFg : colors.statusWarningFg,
+                              color: rented
+                                ? colors.statusSuccessFg
+                                : renovation
+                                  ? colors.statusInfoFg
+                                  : colors.statusWarningFg,
                             },
                           ]}
                         >
-                          {occupied ? tr.portfolio.occupied : tr.portfolio.vacant}
+                          {statusLabel(item.status)}
                         </Text>
                       </View>
                     </View>
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                      {item.district} / {item.city}
-                      {item.ageYears !== null ? ` · ${tr.portfolio.age} ${item.ageYears}` : ''}
+                      {kindLabel(item.kind)} · {item.district} / {item.city}
+                    </Text>
+                    <Text style={[typography.caption, { color: colors.textMuted }]}>
+                      {formatMoneyTr(item.monthlyRentMinor, 'TRY')}
+                      {item.tenantName ? ` · ${item.tenantName}` : ''}
                     </Text>
                   </Pressable>
                   <View style={styles.iconRow}>
@@ -368,98 +400,6 @@ export function PortfolioScreen(props: {
                       <Ionicons name="trash-outline" size={18} color={colors.statusDangerFg} />
                     </Pressable>
                   </View>
-                  {selected ? (
-                    <View style={styles.nested}>
-                      <Text style={[typography.caption, { color: colors.textMuted }]}>
-                        {tr.portfolio.units}
-                      </Text>
-                      {units.map((unit) => (
-                        <View
-                          key={unit.id}
-                          style={[styles.unitRow, { backgroundColor: colors.bgSubtle }]}
-                        >
-                          <Pressable
-                            accessibilityRole="button"
-                            onPress={() =>
-                              void listContractsForUnit(unit.id).then((rows) => {
-                                setSelectedUnitId(unit.id);
-                                setContracts(rows);
-                                setContractTenantId(null);
-                              })
-                            }
-                            style={styles.flex}
-                          >
-                            <Text style={[typography.caption, { color: colors.textPrimary }]}>
-                              {unit.unitNumber} ·{' '}
-                              {unit.occupancyStatus === 'occupied'
-                                ? tr.portfolio.occupied
-                                : tr.portfolio.vacant}
-                            </Text>
-                          </Pressable>
-                          <Pressable
-                            accessibilityRole="button"
-                            onPress={() => {
-                              setEditingUnitId(unit.id);
-                              setUnitNumber(unit.unitNumber);
-                              setSheet('unit');
-                            }}
-                            style={styles.iconBtn}
-                          >
-                            <Ionicons name="pencil-outline" size={16} color={colors.accentPrimary} />
-                          </Pressable>
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={tr.local.deleteUnit}
-                            onPress={() =>
-                              void archiveUnit(unit.id, unit.version).then(() => reload())
-                            }
-                            style={styles.iconBtn}
-                          >
-                            <Ionicons name="trash-outline" size={16} color={colors.statusDangerFg} />
-                          </Pressable>
-                        </View>
-                      ))}
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={tr.portfolio.addUnit}
-                        onPress={() => {
-                          setEditingUnitId(null);
-                          setUnitNumber('');
-                          setSheet('unit');
-                        }}
-                        style={[styles.inlineBtn, { borderColor: colors.borderDefault }]}
-                      >
-                        <Text style={[typography.label, { color: colors.accentPrimary }]}>
-                          {tr.portfolio.addUnit}
-                        </Text>
-                      </Pressable>
-                      {selectedUnitId ? (
-                        <>
-                          {contracts.map((c) => (
-                            <Pressable
-                              key={c.id}
-                              accessibilityRole="button"
-                              onPress={() => props.onOpenContract?.(c.id)}
-                            >
-                              <Text style={[typography.caption, { color: colors.accentPrimary }]}>
-                                {tr.local.openContract}: {c.startDate} · {c.lifecycleStatus}
-                              </Text>
-                            </Pressable>
-                          ))}
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={tr.local.addContract}
-                            onPress={() => setSheet('contract')}
-                            style={[styles.inlineBtn, { borderColor: colors.borderDefault }]}
-                          >
-                            <Text style={[typography.label, { color: colors.accentPrimary }]}>
-                              {tr.local.addContract}
-                            </Text>
-                          </Pressable>
-                        </>
-                      ) : null}
-                    </View>
-                  ) : null}
                 </View>
               );
             })}
@@ -469,14 +409,24 @@ export function PortfolioScreen(props: {
             {tenants.length === 0 ? <EmptyState message={tr.portfolio.emptyTenants} /> : null}
             {tenants.map((item) => (
               <View key={item.id} style={[styles.card, { backgroundColor: colors.bgSurface }]}>
-                <View style={styles.cardMain}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => beginEditTenant(item)}
+                  style={styles.cardMain}
+                >
                   <Text style={[typography.label, { color: colors.textPrimary }]}>{item.fullName}</Text>
                   {item.phone ? (
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>
                       {item.phone}
                     </Text>
                   ) : null}
-                </View>
+                  <Text style={[typography.caption, { color: colors.textMuted }]}>
+                    {item.propertyName ?? tr.portfolio.unassigned}
+                    {item.monthlyRentMinor
+                      ? ` · ${formatMoneyTr(item.monthlyRentMinor, 'TRY')}`
+                      : ''}
+                  </Text>
+                </Pressable>
                 <View style={styles.iconRow}>
                   <Pressable
                     accessibilityRole="button"
@@ -510,11 +460,47 @@ export function PortfolioScreen(props: {
         <Ionicons name="add" size={28} color={colors.accentOnPrimary} />
       </Pressable>
 
+      <PropertyDetailSheet
+        propertyId={detailPropertyId}
+        onClose={() => {
+          setDetailPropertyId(null);
+          void reload();
+        }}
+      />
+
       <FormSheet
         visible={sheet === 'property'}
         title={editingPropertyId ? tr.local.edit : tr.portfolio.addProperty}
         onClose={closeSheet}
       >
+        <View style={styles.chips}>
+          {(['house', 'apartment', 'shop'] as const).map((value) => {
+            const active = kind === value;
+            return (
+              <Pressable
+                key={value}
+                accessibilityRole="button"
+                onPress={() => setKind(value)}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor: active ? colors.accentPrimary : colors.bgSubtle,
+                    borderColor: active ? colors.accentPrimary : colors.borderDefault,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    typography.caption,
+                    { color: active ? colors.accentOnPrimary : colors.textSecondary },
+                  ]}
+                >
+                  {kindLabel(value)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
         <TextInput
           accessibilityLabel={tr.portfolio.name}
           value={name}
@@ -547,6 +533,79 @@ export function PortfolioScreen(props: {
           placeholderTextColor={colors.textMuted}
           style={[styles.input, inputStyle]}
         />
+        <View style={styles.chips}>
+          {(['rented', 'vacant', 'renovation'] as const).map((value) => {
+            const active = status === value;
+            return (
+              <Pressable
+                key={value}
+                accessibilityRole="button"
+                onPress={() => setStatus(value)}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor: active ? colors.accentPrimary : colors.bgSubtle,
+                    borderColor: active ? colors.accentPrimary : colors.borderDefault,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    typography.caption,
+                    { color: active ? colors.accentOnPrimary : colors.textSecondary },
+                  ]}
+                >
+                  {statusLabel(value)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <TextInput
+          accessibilityLabel={tr.portfolio.monthlyRent}
+          value={rent}
+          onChangeText={setRent}
+          keyboardType="decimal-pad"
+          placeholder={tr.portfolio.monthlyRent}
+          placeholderTextColor={colors.textMuted}
+          style={[styles.input, inputStyle]}
+        />
+        <TextInput
+          accessibilityLabel={tr.portfolio.dues}
+          value={dues}
+          onChangeText={setDues}
+          keyboardType="decimal-pad"
+          placeholder={tr.portfolio.dues}
+          placeholderTextColor={colors.textMuted}
+          style={[styles.input, inputStyle]}
+        />
+        <TextInput
+          accessibilityLabel={tr.portfolio.deposit}
+          value={deposit}
+          onChangeText={setDeposit}
+          keyboardType="decimal-pad"
+          placeholder={tr.portfolio.deposit}
+          placeholderTextColor={colors.textMuted}
+          style={[styles.input, inputStyle]}
+        />
+        <TextInput
+          accessibilityLabel={tr.portfolio.paymentDay}
+          value={paymentDay}
+          onChangeText={setPaymentDay}
+          keyboardType="number-pad"
+          maxLength={2}
+          placeholder={tr.portfolio.paymentDay}
+          placeholderTextColor={colors.textMuted}
+          style={[styles.input, inputStyle]}
+        />
+        <TextInput
+          accessibilityLabel={tr.portfolio.notes}
+          value={notes}
+          onChangeText={setNotes}
+          placeholder={tr.portfolio.notes}
+          placeholderTextColor={colors.textMuted}
+          style={[styles.input, inputStyle]}
+        />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tr.portfolio.save}
@@ -563,7 +622,7 @@ export function PortfolioScreen(props: {
 
       <FormSheet
         visible={sheet === 'tenant'}
-        title={editingTenantId ? tr.local.edit : tr.portfolio.addTenant}
+        title={editingTenantId ? tr.portfolio.tenantDetail : tr.portfolio.addTenant}
         onClose={closeSheet}
       >
         <TextInput
@@ -582,6 +641,75 @@ export function PortfolioScreen(props: {
           placeholderTextColor={colors.textMuted}
           style={[styles.input, inputStyle]}
         />
+        <TextInput
+          accessibilityLabel={tr.portfolio.email}
+          value={email}
+          onChangeText={setEmail}
+          autoCapitalize="none"
+          keyboardType="email-address"
+          placeholder={tr.portfolio.email}
+          placeholderTextColor={colors.textMuted}
+          style={[styles.input, inputStyle]}
+        />
+        <TextInput
+          accessibilityLabel={tr.portfolio.startDate}
+          value={startDate}
+          onChangeText={setStartDate}
+          placeholder={tr.portfolio.startDate}
+          placeholderTextColor={colors.textMuted}
+          style={[styles.input, inputStyle]}
+        />
+        <TextInput
+          accessibilityLabel={tr.portfolio.endDate}
+          value={endDate}
+          onChangeText={setEndDate}
+          placeholder={tr.portfolio.endDate}
+          placeholderTextColor={colors.textMuted}
+          style={[styles.input, inputStyle]}
+        />
+        <Text style={[typography.caption, { color: colors.textSecondary }]}>
+          {tr.portfolio.linkedProperty}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setLinkedPropertyId(null)}
+          style={[
+            styles.pick,
+            { backgroundColor: linkedPropertyId === null ? colors.accentSoft : colors.bgSubtle },
+          ]}
+        >
+          <Text
+            style={[
+              typography.body,
+              { color: linkedPropertyId === null ? colors.accentOnSoft : colors.textPrimary },
+            ]}
+          >
+            {tr.portfolio.noProperty}
+          </Text>
+        </Pressable>
+        {properties.map((property) => {
+          const selected = linkedPropertyId === property.id;
+          return (
+            <Pressable
+              key={property.id}
+              accessibilityRole="button"
+              onPress={() => setLinkedPropertyId(property.id)}
+              style={[
+                styles.pick,
+                { backgroundColor: selected ? colors.accentSoft : colors.bgSubtle },
+              ]}
+            >
+              <Text
+                style={[
+                  typography.body,
+                  { color: selected ? colors.accentOnSoft : colors.textPrimary },
+                ]}
+              >
+                {property.name}
+              </Text>
+            </Pressable>
+          );
+        })}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tr.portfolio.save}
@@ -593,109 +721,6 @@ export function PortfolioScreen(props: {
           style={[styles.saveBtn, { backgroundColor: colors.accentPrimary }]}
         >
           <Text style={[typography.label, { color: colors.accentOnPrimary }]}>{tr.portfolio.save}</Text>
-        </Pressable>
-      </FormSheet>
-
-      <FormSheet
-        visible={sheet === 'unit'}
-        title={editingUnitId ? tr.local.edit : tr.portfolio.addUnit}
-        onClose={closeSheet}
-      >
-        <TextInput
-          accessibilityLabel={tr.portfolio.unitNumber}
-          value={unitNumber}
-          onChangeText={setUnitNumber}
-          placeholder={tr.portfolio.unitNumber}
-          placeholderTextColor={colors.textMuted}
-          style={[styles.input, inputStyle]}
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={tr.portfolio.save}
-          onPress={() =>
-            void saveUnit().catch((err: unknown) =>
-              setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-            )
-          }
-          style={[styles.saveBtn, { backgroundColor: colors.accentPrimary }]}
-        >
-          <Text style={[typography.label, { color: colors.accentOnPrimary }]}>{tr.portfolio.save}</Text>
-        </Pressable>
-      </FormSheet>
-
-      <FormSheet visible={sheet === 'contract'} title={tr.local.addContract} onClose={() => setSheet(null)}>
-        {tenants.length === 0 ? (
-          <Text style={[typography.caption, { color: colors.textMuted }]}>
-            {tr.portfolio.emptyTenants}
-          </Text>
-        ) : (
-          tenants.map((tenant) => (
-            <Pressable
-              key={tenant.id}
-              accessibilityRole="button"
-              onPress={() => setContractTenantId(tenant.id)}
-              style={[
-                styles.tenantPick,
-                {
-                  backgroundColor:
-                    contractTenantId === tenant.id ? colors.accentSoft : colors.bgSubtle,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  typography.body,
-                  {
-                    color:
-                      contractTenantId === tenant.id ? colors.accentOnSoft : colors.textPrimary,
-                  },
-                ]}
-              >
-                {tenant.fullName}
-              </Text>
-            </Pressable>
-          ))
-        )}
-        <TextInput
-          accessibilityLabel={tr.local.contractStart}
-          value={contractStart}
-          onChangeText={setContractStart}
-          placeholder={tr.local.contractStart}
-          placeholderTextColor={colors.textMuted}
-          style={[styles.input, inputStyle]}
-        />
-        <TextInput
-          accessibilityLabel={tr.local.monthlyRent}
-          value={contractRent}
-          onChangeText={setContractRent}
-          keyboardType="decimal-pad"
-          placeholder={tr.local.monthlyRent}
-          placeholderTextColor={colors.textMuted}
-          style={[styles.input, inputStyle]}
-        />
-        <TextInput
-          accessibilityLabel={tr.local.paymentDay}
-          value={contractPaymentDay}
-          onChangeText={setContractPaymentDay}
-          keyboardType="number-pad"
-          maxLength={2}
-          placeholder={tr.local.paymentDay}
-          placeholderTextColor={colors.textMuted}
-          style={[styles.input, inputStyle]}
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={tr.local.addContract}
-          onPress={() =>
-            void saveContract().catch((err: unknown) =>
-              setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-            )
-          }
-          style={[styles.saveBtn, { backgroundColor: colors.accentPrimary }]}
-        >
-          <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
-            {tr.local.addContract}
-          </Text>
         </Pressable>
       </FormSheet>
     </View>
@@ -766,24 +791,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  nested: {
-    gap: space[2],
-    paddingTop: space[1],
-  },
-  unitRow: {
-    borderRadius: radius.sm,
-    paddingHorizontal: space[2],
-    minHeight: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  inlineBtn: {
-    minHeight: 40,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   fab: {
     position: 'absolute',
     right: space[4],
@@ -808,7 +815,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tenantPick: {
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space[2] },
+  chip: {
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    paddingHorizontal: space[3],
+    paddingVertical: space[2],
+  },
+  pick: {
     minHeight: 44,
     borderRadius: radius.sm,
     justifyContent: 'center',

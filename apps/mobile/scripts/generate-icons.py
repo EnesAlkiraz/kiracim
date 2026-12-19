@@ -1,68 +1,87 @@
-"""Rasterize the Kiracım geometric house/key mark into required PNG sizes."""
+"""Build Kiracım launcher/PWA icons from the master artwork."""
 
 from __future__ import annotations
 
+from collections import deque
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
+MASTER_CANDIDATES = [
+    ROOT / "assets" / "icon-master.png",
+    ROOT / "assets" / "icon-master.jpg",
+]
 NAVY = (11, 18, 32, 255)
-TEAL = (45, 212, 191, 255)
-SCALE = 4
+NAVY_RGB = (11, 18, 32)
 
 
-def draw_round_line(
-    draw: ImageDraw.ImageDraw,
-    start: tuple[float, float],
-    end: tuple[float, float],
-    width: int,
-) -> None:
-    draw.line([start, end], fill=TEAL, width=width)
-    radius = width / 2
-    for x, y in (start, end):
-        draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=TEAL)
+def is_near_white(pixel: tuple[int, ...]) -> bool:
+    return pixel[0] >= 242 and pixel[1] >= 242 and pixel[2] >= 242
 
 
-def draw_mark(draw: ImageDraw.ImageDraw, size: int, inset: float) -> None:
-    s = size / 512.0
-    stroke = max(3, int(24 * s * (1.0 - inset * 0.12)))
-    key_stroke = max(2, int(20 * s * (1.0 - inset * 0.12)))
+def fill_outer_white(image: Image.Image) -> Image.Image:
+    rgb = image.convert("RGB")
+    width, height = rgb.size
+    pixels = rgb.load()
+    seen = [[False] * width for _ in range(height)]
+    queue: deque[tuple[int, int]] = deque()
 
-    def p(x: float, y: float) -> tuple[float, float]:
-        cx = 256.0
-        cy = 256.0
-        return ((cx + (x - cx) * (1.0 - inset)) * s, (cy + (y - cy) * (1.0 - inset)) * s)
+    def enqueue(x: int, y: int) -> None:
+        if x < 0 or y < 0 or x >= width or y >= height or seen[y][x]:
+            return
+        if not is_near_white(pixels[x, y]):
+            return
+        seen[y][x] = True
+        queue.append((x, y))
 
-    roof = [p(108, 248), p(232, 132), p(356, 248)]
-    draw_round_line(draw, roof[0], roof[1], stroke)
-    draw_round_line(draw, roof[1], roof[2], stroke)
-    walls = [p(140, 248), p(140, 378), p(324, 378), p(324, 248)]
-    draw_round_line(draw, walls[0], walls[1], stroke)
-    draw_round_line(draw, walls[1], walls[2], stroke)
-    draw_round_line(draw, walls[2], walls[3], stroke)
-    door = [p(206, 378), p(206, 308), p(258, 308), p(258, 378)]
-    draw_round_line(draw, door[0], door[1], stroke)
-    draw_round_line(draw, door[1], door[2], stroke)
-    draw_round_line(draw, door[2], door[3], stroke)
+    for x in range(width):
+        enqueue(x, 0)
+        enqueue(x, height - 1)
+    for y in range(height):
+        enqueue(0, y)
+        enqueue(width - 1, y)
 
-    cx, cy = p(338, 338)
-    r = 28 * s * (1.0 - inset)
-    draw.ellipse((cx - r, cy - r, cx + r, cy + r), outline=TEAL, width=key_stroke)
-    draw_round_line(draw, p(358, 358), p(412, 412), key_stroke)
-    draw_round_line(draw, p(392, 392), p(418, 392), key_stroke)
-    draw_round_line(draw, p(404, 404), p(404, 430), key_stroke)
+    while queue:
+        x, y = queue.popleft()
+        pixels[x, y] = NAVY_RGB
+        enqueue(x + 1, y)
+        enqueue(x - 1, y)
+        enqueue(x, y + 1)
+        enqueue(x, y - 1)
+
+    return rgb.convert("RGBA")
 
 
-def render(size: int, *, rounded: bool, inset: float) -> Image.Image:
-    canvas = size * SCALE
-    image = Image.new("RGBA", (canvas, canvas), NAVY)
-    draw = ImageDraw.Draw(image)
-    if rounded:
-        radius = int(112 * canvas / 512)
-        draw.rounded_rectangle((0, 0, canvas - 1, canvas - 1), radius=radius, fill=NAVY)
-    draw_mark(draw, canvas, inset)
+def load_master() -> Image.Image:
+    for candidate in MASTER_CANDIDATES:
+        if candidate.exists():
+            filled = fill_outer_white(Image.open(candidate))
+            return filled.resize((1024, 1024), Image.Resampling.LANCZOS)
+    raise FileNotFoundError("assets/icon-master.png or assets/icon-master.jpg is required")
+
+
+def rounded(image: Image.Image, radius_ratio: float = 0.22) -> Image.Image:
+    size = image.size[0]
+    mask = Image.new("L", image.size, 0)
+    draw = ImageDraw.Draw(mask)
+    radius = int(size * radius_ratio)
+    draw.rounded_rectangle((0, 0, size - 1, size - 1), radius=radius, fill=255)
+    out = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    out.paste(image, mask=mask)
+    return out
+
+
+def resize(image: Image.Image, size: int) -> Image.Image:
     return image.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def adaptive_foreground(master: Image.Image) -> Image.Image:
+    canvas = Image.new("RGBA", (1024, 1024), NAVY)
+    inset = 168
+    inner = master.resize((1024 - inset * 2, 1024 - inset * 2), Image.Resampling.LANCZOS)
+    canvas.paste(inner, (inset, inset))
+    return canvas
 
 
 def save(image: Image.Image, path: Path) -> None:
@@ -72,13 +91,16 @@ def save(image: Image.Image, path: Path) -> None:
 
 
 def main() -> None:
-    icon = render(1024, rounded=True, inset=0.02)
-    adaptive = render(1024, rounded=False, inset=0.18)
-    splash = render(200, rounded=True, inset=0.04)
-    favicon = render(48, rounded=True, inset=0.0)
-    apple = render(180, rounded=True, inset=0.02)
-    icon_192 = render(192, rounded=True, inset=0.02)
-    icon_512 = render(512, rounded=True, inset=0.02)
+    master = load_master()
+    save(master, ROOT / "assets" / "icon-master.png")
+
+    icon = master
+    adaptive = adaptive_foreground(master)
+    splash = rounded(resize(master, 200), 0.22)
+    favicon = resize(master, 48)
+    apple = resize(master, 180)
+    icon_192 = resize(master, 192)
+    icon_512 = resize(master, 512)
 
     save(icon, ROOT / "assets" / "icon.png")
     save(adaptive, ROOT / "assets" / "adaptive-icon.png")

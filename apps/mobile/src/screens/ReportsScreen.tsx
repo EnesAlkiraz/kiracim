@@ -31,7 +31,7 @@ const MONTH_NAMES = [
   'Ara',
 ] as const;
 
-export function ReportsScreen(): React.JSX.Element {
+export function ReportsScreen(props: { refreshKey?: number }): React.JSX.Element {
   const colors = useColors();
   const [yieldRows, setYieldRows] = useState<RentYieldRow[]>([]);
   const [yearly, setYearly] = useState<YearlyRentSummary | null>(null);
@@ -51,7 +51,7 @@ export function ReportsScreen(): React.JSX.Element {
 
   useEffect(() => {
     void reload();
-  }, []);
+  }, [props.refreshKey]);
 
   async function handleExport(format: 'csv' | 'json'): Promise<void> {
     setExportInfo(null);

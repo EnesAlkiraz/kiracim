@@ -167,11 +167,28 @@ export function DashboardScreen(props: {
               value={`%${panel.occupancyRatePercent}`}
             />
             <KpiCard
+              icon="cash-outline"
+              label={tr.dashboard.expectedRent}
+              value={formatMoneyList(panel.monthlyExpectedRent)}
+            />
+            <KpiCard
               icon="wallet-outline"
-              label={tr.dashboard.collection}
+              label={tr.dashboard.collectedRent}
               value={formatMoneyList(panel.monthlyRecordedRent)}
             />
           </View>
+
+          {((panel.renovationProperties ?? 0) > 0 || (panel.vacantProperties ?? 0) > 0) ? (
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              {tr.dashboard.occupancy}: %{panel.occupancyRatePercent}
+              {(panel.renovationProperties ?? 0) > 0
+                ? ` · ${tr.dashboard.renovationSummary}: ${panel.renovationProperties}`
+                : ''}
+              {(panel.vacantProperties ?? 0) > 0
+                ? ` · ${tr.dashboard.vacantSummary}: ${panel.vacantProperties}`
+                : ''}
+            </Text>
+          ) : null}
 
           {overdue.map((item) => (
             <View
@@ -208,7 +225,27 @@ export function DashboardScreen(props: {
             </View>
           ))}
 
-          {overdue.length === 0 && panel.priorityCards.length === 0 ? (
+          {panel.priorityCards
+            .filter((card) => card.kind === 'renovation')
+            .map((card) => (
+              <View
+                key={`${card.kind}:${card.subtitle}`}
+                style={[
+                  styles.alert,
+                  { backgroundColor: colors.statusInfoBg, borderColor: colors.statusInfoFg },
+                ]}
+              >
+                <View style={[styles.badge, { backgroundColor: colors.statusInfoBg }]}>
+                  <Text style={[typography.caption, { color: colors.statusInfoFg }]}>
+                    {tr.dashboard.renovationTitle}
+                  </Text>
+                </View>
+                <Text style={[typography.label, { color: colors.textPrimary }]}>{card.subtitle}</Text>
+              </View>
+            ))}
+
+          {overdue.length === 0 &&
+          panel.priorityCards.filter((card) => card.kind === 'renovation').length === 0 ? (
             <EmptyState message={tr.dashboard.emptyCards} />
           ) : null}
 

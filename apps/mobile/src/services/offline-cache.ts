@@ -35,6 +35,22 @@ function isPropertySummary(value: unknown): value is PropertySummary {
   return typeof row.id === 'string' && typeof row.name === 'string';
 }
 
+function normalizeCachedProperty(row: PropertySummary): PropertySummary {
+  return {
+    ...row,
+    kind: row.kind ?? 'apartment',
+    status: row.status ?? 'vacant',
+    monthlyRentMinor: row.monthlyRentMinor ?? 0,
+    duesMinor: row.duesMinor ?? 0,
+    depositMinor: row.depositMinor ?? 0,
+    paymentDay: row.paymentDay ?? 1,
+    notes: row.notes ?? '',
+    tenantId: row.tenantId ?? null,
+    tenantName: row.tenantName ?? null,
+    maintenanceNotes: Array.isArray(row.maintenanceNotes) ? row.maintenanceNotes : [],
+  };
+}
+
 function parseSnapshot(raw: string): OfflineSnapshot | null {
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -43,7 +59,7 @@ function parseSnapshot(raw: string): OfflineSnapshot | null {
     if (typeof row.savedAt !== 'string') return null;
     const panel = row.panel === null || isPanelSummary(row.panel) ? row.panel : null;
     const properties = Array.isArray(row.properties)
-      ? row.properties.filter(isPropertySummary)
+      ? row.properties.filter(isPropertySummary).map(normalizeCachedProperty)
       : [];
     const reminders = Array.isArray(row.reminders) ? row.reminders : [];
     const contracts = Array.isArray(row.contracts)

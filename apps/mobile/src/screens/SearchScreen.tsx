@@ -12,6 +12,9 @@ type SearchFilter = 'all' | 'property' | 'tenant';
 
 export function SearchScreen(props: {
   onOpenContract?: (contractId: string) => void;
+  onOpenProperty?: (propertyId: string) => void;
+  onOpenTenant?: (tenantId: string) => void;
+  refreshKey?: number;
 }): React.JSX.Element {
   const colors = useColors();
   const [query, setQuery] = useState('');
@@ -28,16 +31,11 @@ export function SearchScreen(props: {
   async function runSearch(term: string, persistRecent: boolean): Promise<void> {
     setErrorText(null);
     const q = term.trim();
-    if (q.length < 1) {
-      setHits([]);
-      setSearched(false);
-      return;
-    }
     try {
       const items = await globalSearch(q);
       setHits(items);
       setSearched(true);
-      if (persistRecent) {
+      if (persistRecent && q.length > 0) {
         await rememberSearch(q);
         setRecent(await loadRecentSearches());
       }
@@ -53,7 +51,7 @@ export function SearchScreen(props: {
       void runSearch(query, false);
     }, 220);
     return () => clearTimeout(handle);
-  }, [query]);
+  }, [query, props.refreshKey]);
 
   const visibleHits = useMemo(() => {
     if (filter === 'all') return hits;
@@ -88,8 +86,6 @@ export function SearchScreen(props: {
             accessibilityLabel={tr.search.clear}
             onPress={() => {
               setQuery('');
-              setHits([]);
-              setSearched(false);
             }}
             style={styles.clear}
           >
@@ -169,9 +165,22 @@ export function SearchScreen(props: {
         <Pressable
           key={`${hit.type}:${hit.id}`}
           accessibilityRole="button"
-          disabled={hit.type !== 'contract' || !props.onOpenContract}
           onPress={() => {
-            if (hit.type === 'contract' && props.onOpenContract) props.onOpenContract(hit.id);
+            if (hit.type === 'contract' && props.onOpenContract) {
+              props.onOpenContract(hit.id);
+              return;
+            }
+            if ((hit.type === 'property' || hit.type === 'rent') && hit.propertyId && props.onOpenProperty) {
+              props.onOpenProperty(hit.propertyId);
+              return;
+            }
+            if (hit.type === 'property' && props.onOpenProperty) {
+              props.onOpenProperty(hit.id);
+              return;
+            }
+            if (hit.type === 'tenant' && props.onOpenTenant) {
+              props.onOpenTenant(hit.id);
+            }
           }}
           style={[styles.hit, { backgroundColor: colors.bgSurface }]}
         >
@@ -182,7 +191,9 @@ export function SearchScreen(props: {
                   ? 'business-outline'
                   : hit.type === 'tenant'
                     ? 'person-outline'
-                    : 'document-text-outline'
+                    : hit.type === 'rent'
+                      ? 'cash-outline'
+                      : 'document-text-outline'
               }
               size={16}
               color={colors.accentOnSoft}
