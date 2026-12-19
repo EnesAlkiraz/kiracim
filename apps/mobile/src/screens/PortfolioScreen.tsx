@@ -16,12 +16,20 @@ import {
   ApiClientError,
   archiveProperty,
   archiveTenant,
+  archiveUnit,
+  createLeaseContract,
   createProperty,
   createTenant,
   createUnit,
+  getProperty,
+  listContractsForUnit,
   listProperties,
   listTenants,
   listUnits,
+  updateProperty,
+  updateTenant,
+  updateUnit,
+  type LeaseContractDetail,
   type PropertySummary,
   type TenantSummary,
   type UnitSummary,
@@ -36,20 +44,31 @@ import {
   typography,
 } from '../theme/tokens';
 
-export function PortfolioScreen(): React.JSX.Element {
+export function PortfolioScreen(props: {
+  onOpenContract?: (contractId: string) => void;
+}): React.JSX.Element {
   const colors = useColorScheme() === 'dark' ? darkColors : lightColors;
   const [tab, setTab] = useState<'properties' | 'tenants'>('properties');
   const [query, setQuery] = useState('');
   const [properties, setProperties] = useState<PropertySummary[]>([]);
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
   const [units, setUnits] = useState<UnitSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [contracts, setContracts] = useState<LeaseContractDetail[]>([]);
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(null);
+  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
+  const [editingPropertyId, setEditingPropertyId] = useState<string | null>(null);
+  const [editingTenantId, setEditingTenantId] = useState<string | null>(null);
+  const [editingUnitId, setEditingUnitId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [district, setDistrict] = useState('');
   const [phone, setPhone] = useState('');
   const [unitNumber, setUnitNumber] = useState('');
+  const [contractStart, setContractStart] = useState('');
+  const [contractRent, setContractRent] = useState('');
+  const [contractPaymentDay, setContractPaymentDay] = useState('5');
+  const [contractTenantId, setContractTenantId] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   async function reload(): Promise<void> {
@@ -59,7 +78,14 @@ export function PortfolioScreen(): React.JSX.Element {
         const rows = await listProperties(query.trim());
         setProperties(rows);
         await saveOfflineProperties(rows);
-        if (selectedId) setUnits(await listUnits(selectedId));
+        setTenants(await listTenants(''));
+        if (selectedPropertyId) {
+          const unitRows = await listUnits(selectedPropertyId);
+          setUnits(unitRows);
+          if (selectedUnitId) {
+            setContracts(await listContractsForUnit(selectedUnitId));
+          }
+        }
       } else {
         setTenants(await listTenants(query.trim()));
       }
@@ -81,7 +107,18 @@ export function PortfolioScreen(): React.JSX.Element {
   }, [tab]);
 
   async function saveProperty(): Promise<void> {
-    await createProperty({ name, addressLine: address, city, district });
+    if (editingPropertyId) {
+      const current = properties.find((p) => p.id === editingPropertyId);
+      if (!current) return;
+      await updateProperty(
+        editingPropertyId,
+        { name, addressLine: address, city, district },
+        current.version,
+      );
+      setEditingPropertyId(null);
+    } else {
+      await createProperty({ name, addressLine: address, city, district });
+    }
     setName('');
     setAddress('');
     setCity('');
@@ -90,10 +127,69 @@ export function PortfolioScreen(): React.JSX.Element {
   }
 
   async function saveTenant(): Promise<void> {
-    await createTenant(phone.trim() ? { fullName: name, phone: phone.trim() } : { fullName: name });
+    if (editingTenantId) {
+      const current = tenants.find((t) => t.id === editingTenantId);
+      if (!current) return;
+      await updateTenant(
+        editingTenantId,
+        phone.trim() ? { fullName: name, phone: phone.trim() } : { fullName: name, phone: null },
+        current.version,
+      );
+      setEditingTenantId(null);
+    } else {
+      await createTenant(phone.trim() ? { fullName: name, phone: phone.trim() } : { fullName: name });
+    }
     setName('');
     setPhone('');
     await reload();
+  }
+
+  async function saveUnit(): Promise<void> {
+    if (!selectedPropertyId) return;
+    if (editingUnitId) {
+      const current = units.find((u) => u.id === editingUnitId);
+      if (!current) return;
+      await updateUnit(editingUnitId, unitNumber, current.version);
+      setEditingUnitId(null);
+    } else {
+      await createUnit(selectedPropertyId, unitNumber);
+    }
+    setUnitNumber('');
+    await reload();
+  }
+
+  async function saveContract(): Promise<void> {
+    if (!selectedUnitId || !contractTenantId) return;
+    const rent = Number.parseFloat(contractRent.replace(',', '.'));
+    if (!Number.isFinite(rent) || rent <= 0) return;
+    const day = Number.parseInt(contractPaymentDay, 10);
+    await createLeaseContract({
+      unitId: selectedUnitId,
+      tenantId: contractTenantId,
+      startDate: contractStart.trim() || new Date().toISOString().slice(0, 10),
+      monthlyRentMinor: Math.round(rent * 100),
+      paymentDay: Number.isFinite(day) ? day : 5,
+    });
+    setContractRent('');
+    setContractStart('');
+    await reload();
+  }
+
+  function beginEditProperty(item: PropertySummary): void {
+    setEditingPropertyId(item.id);
+    setName(item.name);
+    setCity(item.city);
+    setDistrict(item.district);
+    setSelectedPropertyId(item.id);
+    void getProperty(item.id)
+      .then((detail) => setAddress(detail.addressLine))
+      .catch(() => setAddress(''));
+  }
+
+  function beginEditTenant(item: TenantSummary): void {
+    setEditingTenantId(item.id);
+    setName(item.fullName);
+    setPhone(item.phone ?? '');
   }
 
   const card = { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault };
@@ -157,8 +253,10 @@ export function PortfolioScreen(): React.JSX.Element {
                   accessibilityRole="button"
                   onPress={() =>
                     void listUnits(item.id).then((rows) => {
-                      setSelectedId(item.id);
+                      setSelectedPropertyId(item.id);
+                      setSelectedUnitId(null);
                       setUnits(rows);
+                      setContracts([]);
                     })
                   }
                   style={styles.flex}
@@ -167,6 +265,15 @@ export function PortfolioScreen(): React.JSX.Element {
                   <Text style={[typography.caption, { color: colors.textSecondary }]}>
                     {item.district} / {item.city}
                     {item.ageYears !== null ? ` · ${tr.portfolio.age} ${item.ageYears}` : ''}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={tr.local.edit}
+                  onPress={() => beginEditProperty(item)}
+                >
+                  <Text style={[typography.caption, { color: colors.accentPrimary }]}>
+                    {tr.local.edit}
                   </Text>
                 </Pressable>
                 <Pressable
@@ -181,15 +288,49 @@ export function PortfolioScreen(): React.JSX.Element {
               </View>
             )}
           />
-          {selectedId ? (
+          {selectedPropertyId ? (
             <>
               {units.map((unit) => (
-                <Text key={unit.id} style={[typography.caption, { color: colors.textSecondary }]}>
-                  {unit.unitNumber} ·{' '}
-                  {unit.occupancyStatus === 'occupied'
-                    ? tr.portfolio.occupied
-                    : tr.portfolio.vacant}
-                </Text>
+                <View key={unit.id} style={styles.row}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      void listContractsForUnit(unit.id).then((rows) => {
+                        setSelectedUnitId(unit.id);
+                        setContracts(rows);
+                        setContractTenantId(null);
+                      })
+                    }
+                    style={styles.flex}
+                  >
+                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                      {unit.unitNumber} ·{' '}
+                      {unit.occupancyStatus === 'occupied'
+                        ? tr.portfolio.occupied
+                        : tr.portfolio.vacant}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setEditingUnitId(unit.id);
+                      setUnitNumber(unit.unitNumber);
+                    }}
+                  >
+                    <Text style={[typography.caption, { color: colors.accentPrimary }]}>
+                      {tr.local.edit}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={tr.local.deleteUnit}
+                    onPress={() => void archiveUnit(unit.id, unit.version).then(() => reload())}
+                  >
+                    <Text style={[typography.caption, { color: colors.statusDangerFg }]}>
+                      {tr.local.deleteUnit}
+                    </Text>
+                  </Pressable>
+                </View>
               ))}
               <TextInput
                 accessibilityLabel={tr.portfolio.unitNumber}
@@ -201,17 +342,104 @@ export function PortfolioScreen(): React.JSX.Element {
               />
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={tr.portfolio.addUnit}
+                accessibilityLabel={
+                  editingUnitId ? tr.portfolio.save : tr.portfolio.addUnit
+                }
                 onPress={() =>
-                  void createUnit(selectedId, unitNumber).then(() => {
-                    setUnitNumber('');
-                    return reload();
-                  })
+                  void saveUnit().catch((err: unknown) =>
+                    setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+                  )
                 }
                 style={[styles.button, { backgroundColor: colors.accentPrimary }]}
               >
                 <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
-                  {tr.portfolio.addUnit}
+                  {editingUnitId ? tr.portfolio.save : tr.portfolio.addUnit}
+                </Text>
+              </Pressable>
+            </>
+          ) : null}
+          {selectedUnitId ? (
+            <>
+              <Text style={[typography.label, { color: colors.textPrimary }]}>
+                {tr.local.addContract}
+              </Text>
+              {contracts.map((c) => (
+                <Pressable
+                  key={c.id}
+                  accessibilityRole="button"
+                  onPress={() => props.onOpenContract?.(c.id)}
+                >
+                  <Text style={[typography.caption, { color: colors.accentPrimary }]}>
+                    {tr.local.openContract}: {c.startDate} · {c.lifecycleStatus}
+                  </Text>
+                </Pressable>
+              ))}
+              {tenants.length === 0 ? (
+                <Text style={[typography.caption, { color: colors.textMuted }]}>
+                  {tr.portfolio.emptyTenants}
+                </Text>
+              ) : (
+                tenants.map((tenant) => (
+                  <Pressable
+                    key={tenant.id}
+                    accessibilityRole="button"
+                    onPress={() => setContractTenantId(tenant.id)}
+                  >
+                    <Text
+                      style={[
+                        typography.caption,
+                        {
+                          color:
+                            contractTenantId === tenant.id
+                              ? colors.accentPrimary
+                              : colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      {tr.local.selectTenant}: {tenant.fullName}
+                    </Text>
+                  </Pressable>
+                ))
+              )}
+              <TextInput
+                accessibilityLabel={tr.local.contractStart}
+                value={contractStart}
+                onChangeText={setContractStart}
+                placeholder={tr.local.contractStart}
+                placeholderTextColor={colors.textMuted}
+                style={[styles.input, inputStyle]}
+              />
+              <TextInput
+                accessibilityLabel={tr.local.monthlyRent}
+                value={contractRent}
+                onChangeText={setContractRent}
+                keyboardType="decimal-pad"
+                placeholder={tr.local.monthlyRent}
+                placeholderTextColor={colors.textMuted}
+                style={[styles.input, inputStyle]}
+              />
+              <TextInput
+                accessibilityLabel={tr.local.paymentDay}
+                value={contractPaymentDay}
+                onChangeText={setContractPaymentDay}
+                keyboardType="number-pad"
+                maxLength={2}
+                placeholder={tr.local.paymentDay}
+                placeholderTextColor={colors.textMuted}
+                style={[styles.input, inputStyle]}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tr.local.addContract}
+                onPress={() =>
+                  void saveContract().catch((err: unknown) =>
+                    setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+                  )
+                }
+                style={[styles.button, { backgroundColor: colors.accentPrimary }]}
+              >
+                <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+                  {tr.local.addContract}
                 </Text>
               </Pressable>
             </>
@@ -250,7 +478,9 @@ export function PortfolioScreen(): React.JSX.Element {
           />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={tr.portfolio.addProperty}
+            accessibilityLabel={
+              editingPropertyId ? tr.portfolio.save : tr.portfolio.addProperty
+            }
             onPress={() =>
               void saveProperty().catch((err: unknown) =>
                 setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
@@ -259,7 +489,7 @@ export function PortfolioScreen(): React.JSX.Element {
             style={[styles.button, { backgroundColor: colors.accentPrimary }]}
           >
             <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
-              {tr.portfolio.addProperty}
+              {editingPropertyId ? tr.portfolio.save : tr.portfolio.addProperty}
             </Text>
           </Pressable>
         </>
@@ -279,6 +509,15 @@ export function PortfolioScreen(): React.JSX.Element {
                 <Text style={[typography.label, styles.flex, { color: colors.textPrimary }]}>
                   {item.fullName}
                 </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={tr.local.edit}
+                  onPress={() => beginEditTenant(item)}
+                >
+                  <Text style={[typography.caption, { color: colors.accentPrimary }]}>
+                    {tr.local.edit}
+                  </Text>
+                </Pressable>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={tr.portfolio.archive}
@@ -309,7 +548,7 @@ export function PortfolioScreen(): React.JSX.Element {
           />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={tr.portfolio.addTenant}
+            accessibilityLabel={editingTenantId ? tr.portfolio.save : tr.portfolio.addTenant}
             onPress={() =>
               void saveTenant().catch((err: unknown) =>
                 setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
@@ -318,7 +557,7 @@ export function PortfolioScreen(): React.JSX.Element {
             style={[styles.button, { backgroundColor: colors.accentPrimary }]}
           >
             <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
-              {tr.portfolio.addTenant}
+              {editingTenantId ? tr.portfolio.save : tr.portfolio.addTenant}
             </Text>
           </Pressable>
         </>

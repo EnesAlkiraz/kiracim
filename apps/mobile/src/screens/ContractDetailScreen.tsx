@@ -1,15 +1,20 @@
 import type React from 'react';
-import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
 import { formatMoneyTr } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
 import { tr } from '../locales/tr';
 import {
   ApiClientError,
+  archiveLeaseContract,
   fetchLeaseContract,
+  listRentPeriods,
+  markRentPeriodPaid,
+  updateLeaseContract,
   type LeaseContractDetail,
+  type RentPeriodSummary,
 } from '../services/api-client';
-import { loadOfflineSnapshot, rememberContractSummary } from '../services/offline-cache';
+import { rememberContractSummary } from '../services/offline-cache';
 import {
   borderWidth,
   darkColors,
@@ -26,21 +31,17 @@ export function ContractDetailScreen(props: {
 }): React.JSX.Element {
   const colors = useColorScheme() === 'dark' ? darkColors : lightColors;
   const [detail, setDetail] = useState<LeaseContractDetail | null>(null);
-  const [cachedSummary, setCachedSummary] = useState<{ title: string; subtitle: string } | null>(
-    null,
-  );
+  const [periods, setPeriods] = useState<RentPeriodSummary[]>([]);
+  const [rentInput, setRentInput] = useState('');
   const [errorText, setErrorText] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
 
   async function reload(): Promise<void> {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
     setErrorText(null);
-    setCachedSummary(null);
     try {
-      const row = await fetchLeaseContract(props.contractId, controller.signal);
+      const row = await fetchLeaseContract(props.contractId);
       setDetail(row);
+      setRentInput(String(row.monthlyRentMinor / 100));
+      setPeriods(await listRentPeriods(props.contractId));
       await rememberContractSummary({
         id: row.id,
         title: `${tr.contractDetail.title} ${row.id.slice(0, 8)}`,
@@ -49,23 +50,22 @@ export function ContractDetailScreen(props: {
         savedAt: new Date().toISOString(),
       });
     } catch (err) {
-      if (err instanceof ApiClientError && err.code === 'REQUEST_ABORTED') return;
-      const snapshot = await loadOfflineSnapshot();
-      const cached = snapshot?.contracts.find((item) => item.id === props.contractId);
-      if (cached) {
-        setCachedSummary({ title: cached.title, subtitle: cached.subtitle });
-        setDetail(null);
-        setErrorText(null);
-        return;
-      }
       setErrorText(err instanceof ApiClientError ? err.message : tr.contractDetail.loadError);
     }
   }
 
   useEffect(() => {
     void reload();
-    return () => abortRef.current?.abort();
   }, [props.contractId]);
+
+  async function saveRent(): Promise<void> {
+    if (!detail) return;
+    const parsed = Number.parseFloat(rentInput.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    const monthlyRentMinor = Math.round(parsed * 100);
+    await updateLeaseContract(detail.id, { monthlyRentMinor }, detail.version);
+    await reload();
+  }
 
   const card = { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault };
 
@@ -85,19 +85,6 @@ export function ContractDetailScreen(props: {
           </Text>
         </Pressable>
       </View>
-      {cachedSummary ? (
-        <>
-          <Text style={[typography.caption, { color: colors.statusWarningFg }]}>
-            {tr.contractDetail.offlineCache}
-          </Text>
-          <Text style={[typography.label, { color: colors.textPrimary }]}>
-            {cachedSummary.title}
-          </Text>
-          <Text style={[typography.body, { color: colors.textSecondary }]}>
-            {cachedSummary.subtitle}
-          </Text>
-        </>
-      ) : null}
       {errorText ? (
         <Text style={[typography.caption, { color: colors.statusDangerFg }]}>{errorText}</Text>
       ) : null}
@@ -113,9 +100,81 @@ export function ContractDetailScreen(props: {
           <Text style={[typography.body, { color: colors.textSecondary }]}>
             {tr.contractDetail.status}: {detail.lifecycleStatus}
           </Text>
-          <Text style={[typography.caption, { color: colors.textMuted }]}>
-            {tr.contractDetail.version}: {detail.version}
+          <View style={styles.row}>
+            <Text style={[typography.label, { color: colors.textPrimary }]}>
+              {tr.local.editMonthlyRent}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tr.portfolio.save}
+              onPress={() => void saveRent()}
+            >
+              <Text style={[typography.label, { color: colors.accentPrimary }]}>
+                {tr.portfolio.save}
+              </Text>
+            </Pressable>
+          </View>
+          <TextInput
+            accessibilityLabel={tr.local.editMonthlyRent}
+            value={rentInput}
+            onChangeText={setRentInput}
+            keyboardType="decimal-pad"
+            style={[
+              styles.rentInput,
+              {
+                backgroundColor: colors.bgSubtle,
+                borderColor: colors.borderDefault,
+                color: colors.textPrimary,
+              },
+            ]}
+          />
+          <Text style={[typography.label, { color: colors.textSecondary }]}>
+            {tr.local.rentPeriods}
           </Text>
+          {periods.length === 0 ? (
+            <Text style={[typography.caption, { color: colors.textMuted }]}>
+              {tr.local.noRentPeriods}
+            </Text>
+          ) : (
+            periods.map((period) => (
+              <View key={period.id} style={styles.row}>
+                <View style={styles.flex}>
+                  <Text style={[typography.label, { color: colors.textPrimary }]}>
+                    {period.dueDate}
+                  </Text>
+                  <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                    {formatMoneyTr(period.amountMinor, period.currency as CurrencyCode)} ·{' '}
+                    {period.paymentStatus}
+                  </Text>
+                </View>
+                {period.paymentStatus === 'pending' || period.paymentStatus === 'partial' ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={tr.local.markPaid}
+                    onPress={() =>
+                      void markRentPeriodPaid(period.id, period.version).then(() => reload())
+                    }
+                    style={[styles.button, { backgroundColor: colors.accentPrimary }]}
+                  >
+                    <Text style={[typography.caption, { color: colors.accentOnPrimary }]}>
+                      {tr.local.markPaid}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ))
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={tr.portfolio.archive}
+            onPress={() =>
+              void archiveLeaseContract(detail.id, detail.version).then(() => props.onClose())
+            }
+          >
+            <Text style={[typography.label, { color: colors.statusDangerFg }]}>
+              {tr.portfolio.archive}
+            </Text>
+          </Pressable>
         </>
       ) : null}
       <Pressable
@@ -150,5 +209,13 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: space[3],
+  },
+  rentInput: {
+    minHeight: touchTarget.minHeight,
+    borderRadius: radius.sm,
+    borderWidth: borderWidth.hairline,
+    paddingHorizontal: space[3],
+    paddingVertical: space[2],
   },
 });
