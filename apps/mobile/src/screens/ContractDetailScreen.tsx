@@ -1,6 +1,7 @@
+import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatMoneyTr } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
 import { tr } from '../locales/tr';
@@ -15,21 +16,14 @@ import {
   type RentPeriodSummary,
 } from '../services/api-client';
 import { rememberContractSummary } from '../services/offline-cache';
-import {
-  borderWidth,
-  darkColors,
-  lightColors,
-  radius,
-  space,
-  touchTarget,
-  typography,
-} from '../theme/tokens';
+import { useColors } from '../theme/useColors';
+import { radius, space, touchTarget, typography } from '../theme/tokens';
 
 export function ContractDetailScreen(props: {
   contractId: string;
   onClose: () => void;
 }): React.JSX.Element {
-  const colors = useColorScheme() === 'dark' ? darkColors : lightColors;
+  const colors = useColors();
   const [detail, setDetail] = useState<LeaseContractDetail | null>(null);
   const [periods, setPeriods] = useState<RentPeriodSummary[]>([]);
   const [rentInput, setRentInput] = useState('');
@@ -67,10 +61,11 @@ export function ContractDetailScreen(props: {
     await reload();
   }
 
-  const card = { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault };
-
   return (
-    <View style={[styles.card, card]}>
+    <ScrollView
+      style={[styles.card, { backgroundColor: colors.bgSurface }]}
+      contentContainerStyle={styles.content}
+    >
       <View style={styles.row}>
         <Text style={[typography.titleMd, styles.flex, { color: colors.textPrimary }]}>
           {tr.contractDetail.title}
@@ -79,10 +74,9 @@ export function ContractDetailScreen(props: {
           accessibilityRole="button"
           accessibilityLabel={tr.contractDetail.close}
           onPress={props.onClose}
+          style={styles.iconBtn}
         >
-          <Text style={[typography.label, { color: colors.accentPrimary }]}>
-            {tr.contractDetail.close}
-          </Text>
+          <Ionicons name="close" size={22} color={colors.textSecondary} />
         </Pressable>
       </View>
       {errorText ? (
@@ -101,7 +95,7 @@ export function ContractDetailScreen(props: {
             {tr.contractDetail.status}: {detail.lifecycleStatus}
           </Text>
           <View style={styles.row}>
-            <Text style={[typography.label, { color: colors.textPrimary }]}>
+            <Text style={[typography.label, styles.flex, { color: colors.textPrimary }]}>
               {tr.local.editMonthlyRent}
             </Text>
             <Pressable
@@ -177,26 +171,19 @@ export function ContractDetailScreen(props: {
           </Pressable>
         </>
       ) : null}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={tr.contractDetail.retry}
-        onPress={() => void reload()}
-        style={[styles.button, { backgroundColor: colors.accentPrimary }]}
-      >
-        <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
-          {tr.contractDetail.retry}
-        </Text>
-      </Pressable>
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: radius.md,
-    borderWidth: borderWidth.hairline,
+    flex: 1,
+    borderRadius: radius.lg,
+  },
+  content: {
     padding: space[4],
     gap: space[3],
+    paddingBottom: space[8],
   },
   row: {
     flexDirection: 'row',
@@ -204,8 +191,14 @@ const styles = StyleSheet.create({
     gap: space[2],
   },
   flex: { flex: 1 },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   button: {
-    minHeight: touchTarget.minHeight,
+    minHeight: 36,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -214,7 +207,7 @@ const styles = StyleSheet.create({
   rentInput: {
     minHeight: touchTarget.minHeight,
     borderRadius: radius.sm,
-    borderWidth: borderWidth.hairline,
+    borderWidth: 1,
     paddingHorizontal: space[3],
     paddingVertical: space[2],
   },

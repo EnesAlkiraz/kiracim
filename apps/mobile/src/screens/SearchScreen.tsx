@@ -1,85 +1,171 @@
+import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
-import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { tr } from '../locales/tr';
 import { ApiClientError, globalSearch, type SearchHit } from '../services/api-client';
 import { loadRecentSearches, rememberSearch } from '../services/recent-searches';
-import {
-  borderWidth,
-  darkColors,
-  lightColors,
-  radius,
-  space,
-  touchTarget,
-  typography,
-} from '../theme/tokens';
+import { useColors } from '../theme/useColors';
+import { radius, space, touchTarget, typography } from '../theme/tokens';
+
+type SearchFilter = 'all' | 'property' | 'tenant';
 
 export function SearchScreen(props: {
   onOpenContract?: (contractId: string) => void;
 }): React.JSX.Element {
-  const colors = useColorScheme() === 'dark' ? darkColors : lightColors;
+  const colors = useColors();
   const [query, setQuery] = useState('');
   const [recent, setRecent] = useState<string[]>([]);
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [filter, setFilter] = useState<SearchFilter>('all');
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [searched, setSearched] = useState(false);
 
   useEffect(() => {
     void loadRecentSearches().then(setRecent);
   }, []);
 
-  async function runSearch(term: string): Promise<void> {
+  async function runSearch(term: string, persistRecent: boolean): Promise<void> {
     setErrorText(null);
     const q = term.trim();
-    if (q.length < 1) return;
+    if (q.length < 1) {
+      setHits([]);
+      setSearched(false);
+      return;
+    }
     try {
       const items = await globalSearch(q);
       setHits(items);
-      await rememberSearch(q);
-      setRecent(await loadRecentSearches());
+      setSearched(true);
+      if (persistRecent) {
+        await rememberSearch(q);
+        setRecent(await loadRecentSearches());
+      }
     } catch (err) {
       setHits([]);
+      setSearched(true);
       setErrorText(err instanceof ApiClientError ? err.message : tr.search.loadError);
     }
   }
 
-  const inputStyle = {
-    backgroundColor: colors.bgSubtle,
-    borderColor: colors.borderDefault,
-    color: colors.textPrimary,
-  };
-  const card = { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault };
+  useEffect(() => {
+    const handle = setTimeout(() => {
+      void runSearch(query, false);
+    }, 220);
+    return () => clearTimeout(handle);
+  }, [query]);
+
+  const visibleHits = useMemo(() => {
+    if (filter === 'all') return hits;
+    return hits.filter((hit) => hit.type === filter);
+  }, [filter, hits]);
 
   return (
-    <View style={[styles.card, card]}>
-      <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.search.title}</Text>
-      <TextInput
-        accessibilityLabel={tr.search.placeholder}
-        value={query}
-        onChangeText={setQuery}
-        onSubmitEditing={() => void runSearch(query)}
-        placeholder={tr.search.placeholder}
-        placeholderTextColor={colors.textMuted}
-        style={[styles.input, inputStyle]}
-      />
-      {recent.length > 0 ? (
-        <>
-          <Text style={[typography.caption, { color: colors.textSecondary }]}>
-            {tr.search.recent}
-          </Text>
-          {recent.map((item) => (
-            <Pressable key={item} accessibilityRole="button" onPress={() => void runSearch(item)}>
-              <Text style={[typography.body, { color: colors.accentPrimary }]}>{item}</Text>
+    <ScrollView
+      style={styles.flex}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View
+        style={[
+          styles.searchBox,
+          { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+        ]}
+      >
+        <Ionicons name="search" size={18} color={colors.textMuted} />
+        <TextInput
+          accessibilityLabel={tr.search.placeholder}
+          value={query}
+          onChangeText={setQuery}
+          onSubmitEditing={() => void runSearch(query, true)}
+          placeholder={tr.search.placeholder}
+          placeholderTextColor={colors.textMuted}
+          style={[styles.input, { color: colors.textPrimary }]}
+        />
+        {query.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={tr.search.clear}
+            onPress={() => {
+              setQuery('');
+              setHits([]);
+              setSearched(false);
+            }}
+            style={styles.clear}
+          >
+            <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      <View style={styles.chips}>
+        {(
+          [
+            ['all', tr.search.filterAll],
+            ['property', tr.search.filterProperty],
+            ['tenant', tr.search.filterTenant],
+          ] as const
+        ).map(([key, label]) => {
+          const active = filter === key;
+          return (
+            <Pressable
+              key={key}
+              accessibilityRole="button"
+              accessibilityLabel={label}
+              onPress={() => setFilter(key)}
+              style={[
+                styles.chip,
+                {
+                  backgroundColor: active ? colors.accentPrimary : colors.bgSurface,
+                  borderColor: active ? colors.accentPrimary : colors.borderDefault,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  typography.caption,
+                  { color: active ? colors.accentOnPrimary : colors.textSecondary },
+                ]}
+              >
+                {label}
+              </Text>
             </Pressable>
-          ))}
+          );
+        })}
+      </View>
+
+      {recent.length > 0 && query.trim().length === 0 ? (
+        <>
+          <Text style={[typography.caption, { color: colors.textSecondary }]}>{tr.search.recent}</Text>
+          <View style={styles.chips}>
+            {recent.map((item) => (
+              <Pressable
+                key={item}
+                accessibilityRole="button"
+                onPress={() => {
+                  setQuery(item);
+                  void runSearch(item, true);
+                }}
+                style={[
+                  styles.chip,
+                  { backgroundColor: colors.bgSubtle, borderColor: colors.borderDefault },
+                ]}
+              >
+                <Ionicons name="time-outline" size={14} color={colors.textMuted} />
+                <Text style={[typography.caption, { color: colors.textPrimary }]}>{item}</Text>
+              </Pressable>
+            ))}
+          </View>
         </>
       ) : null}
+
       {errorText ? (
         <Text style={[typography.caption, { color: colors.statusDangerFg }]}>{errorText}</Text>
       ) : null}
-      {hits.length === 0 && query.trim().length > 0 && !errorText ? (
+      {visibleHits.length === 0 && searched && !errorText ? (
         <Text style={[typography.body, { color: colors.textMuted }]}>{tr.search.empty}</Text>
       ) : null}
-      {hits.map((hit) => (
+      {visibleHits.map((hit) => (
         <Pressable
           key={`${hit.type}:${hit.id}`}
           accessibilityRole="button"
@@ -87,27 +173,84 @@ export function SearchScreen(props: {
           onPress={() => {
             if (hit.type === 'contract' && props.onOpenContract) props.onOpenContract(hit.id);
           }}
+          style={[styles.hit, { backgroundColor: colors.bgSurface }]}
         >
-          <Text style={[typography.label, { color: colors.textPrimary }]}>{hit.title}</Text>
-          <Text style={[typography.caption, { color: colors.textSecondary }]}>{hit.subtitle}</Text>
+          <View style={[styles.hitIcon, { backgroundColor: colors.accentSoft }]}>
+            <Ionicons
+              name={
+                hit.type === 'property'
+                  ? 'business-outline'
+                  : hit.type === 'tenant'
+                    ? 'person-outline'
+                    : 'document-text-outline'
+              }
+              size={16}
+              color={colors.accentOnSoft}
+            />
+          </View>
+          <View style={styles.flex}>
+            <Text style={[typography.label, { color: colors.textPrimary }]}>{hit.title}</Text>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>{hit.subtitle}</Text>
+          </View>
         </Pressable>
       ))}
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: radius.md,
-    borderWidth: borderWidth.hairline,
+  flex: { flex: 1 },
+  content: {
     padding: space[4],
     gap: space[3],
+    paddingBottom: space[8],
+  },
+  searchBox: {
+    minHeight: touchTarget.minHeight,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    paddingHorizontal: space[3],
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space[2],
   },
   input: {
+    flex: 1,
     minHeight: touchTarget.minHeight,
-    borderRadius: radius.sm,
-    borderWidth: borderWidth.hairline,
-    paddingHorizontal: space[3],
     fontSize: typography.body.fontSize,
+  },
+  clear: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space[2],
+  },
+  chip: {
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    paddingHorizontal: space[3],
+    paddingVertical: space[2],
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space[1],
+  },
+  hit: {
+    borderRadius: radius.lg,
+    padding: space[3],
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space[3],
+  },
+  hitIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

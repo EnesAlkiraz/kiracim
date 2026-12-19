@@ -39,6 +39,7 @@ import {
   localGlobalSearch,
   markLocalRentPeriodPaid,
   registerLocalAccount,
+  resetLocalDatabase,
   updateLocalContract,
   updateLocalProfile,
   updateLocalProperty,
@@ -259,4 +260,8 @@ export async function exportInsightsReport(
   format: 'csv' | 'json',
 ): Promise<string> {
   return exportLocalRentYield(format);
+}
+
+export async function resetLocalAppData(): Promise<void> {
+  return wrap(() => resetLocalDatabase());
 }

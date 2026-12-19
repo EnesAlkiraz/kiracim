@@ -1,6 +1,7 @@
 import type React from 'react';
 import { Component } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { darkColors } from '../theme/tokens';
 
 interface RootErrorBoundaryProps {
   children: React.ReactNode;
@@ -59,26 +60,26 @@ const styles = StyleSheet.create({
     padding: 24,
     justifyContent: 'center',
     gap: 12,
-    backgroundColor: '#0F172A',
+    backgroundColor: darkColors.bgCanvas,
   },
   title: {
     fontSize: 20,
     fontWeight: '700',
-    color: '#F8FAFC',
+    color: darkColors.textPrimary,
   },
   message: {
     fontSize: 16,
-    color: '#CBD5E1',
+    color: darkColors.textSecondary,
   },
   detail: {
     fontSize: 13,
-    color: '#F87171',
+    color: darkColors.statusDangerFg,
   },
   button: {
     marginTop: 8,
     minHeight: 44,
     borderRadius: 8,
-    backgroundColor: '#0F766E',
+    backgroundColor: darkColors.accentPrimary,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 16,
@@ -86,6 +87,6 @@ const styles = StyleSheet.create({
   buttonLabel: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#FFFFFF',
+    color: darkColors.accentOnPrimary,
   },
 });

@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatMoneyTr } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
 import { tr } from '../locales/tr';
@@ -12,7 +12,9 @@ import {
   type RentYieldRow,
   type YearlyRentSummary,
 } from '../services/api-client';
-import { borderWidth, darkColors, lightColors, radius, space, typography } from '../theme/tokens';
+import { useColors } from '../theme/useColors';
+import { downloadTextFile } from '../utils/download-text';
+import { radius, space, typography } from '../theme/tokens';
 
 const MONTH_NAMES = [
   'Oca',
@@ -30,7 +32,7 @@ const MONTH_NAMES = [
 ] as const;
 
 export function ReportsScreen(): React.JSX.Element {
-  const colors = useColorScheme() === 'dark' ? darkColors : lightColors;
+  const colors = useColors();
   const [yieldRows, setYieldRows] = useState<RentYieldRow[]>([]);
   const [yearly, setYearly] = useState<YearlyRentSummary | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -55,32 +57,43 @@ export function ReportsScreen(): React.JSX.Element {
     setExportInfo(null);
     try {
       const body = await exportInsightsReport('rent_yield', format);
+      downloadTextFile(
+        format === 'csv' ? 'kiracim-rapor.csv' : 'kiracim-rapor.json',
+        body,
+        format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json',
+      );
       setExportInfo(format === 'csv' ? tr.reports.exportCsvReady : tr.reports.exportJsonReady);
-      void body;
     } catch (err) {
       setErrorText(err instanceof ApiClientError ? err.message : tr.reports.loadError);
     }
   }
 
-  const card = { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault };
-
   return (
-    <ScrollView contentContainerStyle={[styles.card, card]}>
-      <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.reports.title}</Text>
+    <ScrollView
+      style={styles.flex}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
       {errorText ? (
         <Text style={[typography.caption, { color: colors.statusDangerFg }]}>{errorText}</Text>
       ) : null}
+
       <Text style={[typography.label, { color: colors.textSecondary }]}>{tr.reports.rentYield}</Text>
       {yieldRows.length === 0 ? (
         <Text style={[typography.body, { color: colors.textMuted }]}>{tr.reports.empty}</Text>
       ) : (
         yieldRows.map((row) => (
-          <View key={`${row.propertyName}:${row.unitLabel}`} style={styles.row}>
-            <Text style={[typography.label, styles.flex, { color: colors.textPrimary }]}>
+          <View
+            key={`${row.propertyName}:${row.unitLabel}`}
+            style={[styles.card, { backgroundColor: colors.bgSurface }]}
+          >
+            <Text style={[typography.label, { color: colors.textPrimary }]}>
               {row.propertyName} · {row.unitLabel}
             </Text>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              {row.tenantName ?? tr.reports.noTenant} ·{' '}
+              {row.tenantName ?? tr.reports.noTenant}
+            </Text>
+            <Text style={[typography.body, { color: colors.textPrimary }]}>
               {row.currentMonthlyRentMinor !== null && row.currency
                 ? formatMoneyTr(row.currentMonthlyRentMinor, row.currency as CurrencyCode)
                 : '—'}
@@ -88,30 +101,47 @@ export function ReportsScreen(): React.JSX.Element {
           </View>
         ))
       )}
+
       {yearly ? (
-        <>
-          <Text style={[typography.label, { color: colors.textSecondary }]}>
+        <View style={[styles.card, { backgroundColor: colors.bgSurface }]}>
+          <Text style={[typography.label, { color: colors.textPrimary }]}>
             {tr.reports.yearlySummary} ({yearly.year})
           </Text>
-          <Text style={[typography.caption, { color: colors.textMuted }]}>{yearly.disclaimer}</Text>
           {yearly.months.map((month) => {
-            const bar = month.recordedMinor > 0 ? '■' : '□';
+            const ratio =
+              month.expectedMinor > 0
+                ? Math.min(100, Math.round((month.recordedMinor / month.expectedMinor) * 100))
+                : 0;
+            const label = MONTH_NAMES[month.month - 1] ?? String(month.month);
             return (
-              <Text key={month.month} style={[typography.caption, { color: colors.textSecondary }]}>
-                {bar} {MONTH_NAMES[month.month - 1]}:{' '}
-                {formatMoneyTr(month.recordedMinor, yearly.currency as CurrencyCode)} /{' '}
-                {formatMoneyTr(month.expectedMinor, yearly.currency as CurrencyCode)}
-              </Text>
+              <View key={month.month} style={styles.monthRow}>
+                <View style={styles.monthHead}>
+                  <Text style={[typography.caption, { color: colors.textSecondary }]}>{label}</Text>
+                  <Text style={[typography.caption, { color: colors.textMuted }]}>
+                    {formatMoneyTr(month.recordedMinor, yearly.currency as CurrencyCode)} /{' '}
+                    {formatMoneyTr(month.expectedMinor, yearly.currency as CurrencyCode)}
+                  </Text>
+                </View>
+                <View style={[styles.track, { backgroundColor: colors.bgSubtle }]}>
+                  <View
+                    style={[
+                      styles.fill,
+                      { width: `${ratio}%`, backgroundColor: colors.accentPrimary },
+                    ]}
+                  />
+                </View>
+              </View>
             );
           })}
-        </>
+        </View>
       ) : null}
-      <View style={styles.row}>
+
+      <View style={styles.exportRow}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tr.reports.exportCsv}
           onPress={() => void handleExport('csv')}
-          style={[styles.button, { borderColor: colors.borderDefault }]}
+          style={[styles.exportBtn, { borderColor: colors.borderDefault, backgroundColor: colors.bgSurface }]}
         >
           <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.reports.exportCsv}</Text>
         </Pressable>
@@ -119,47 +149,59 @@ export function ReportsScreen(): React.JSX.Element {
           accessibilityRole="button"
           accessibilityLabel={tr.reports.exportJson}
           onPress={() => void handleExport('json')}
-          style={[styles.button, { borderColor: colors.borderDefault }]}
+          style={[styles.exportBtn, { borderColor: colors.borderDefault, backgroundColor: colors.bgSurface }]}
         >
           <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.reports.exportJson}</Text>
         </Pressable>
       </View>
       {exportInfo ? (
-        <Text style={[typography.caption, { color: colors.statusSuccessFg }]}>
-          {exportInfo}
-        </Text>
+        <Text style={[typography.caption, { color: colors.statusSuccessFg }]}>{exportInfo}</Text>
       ) : null}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={tr.reports.refresh}
-        onPress={() => void reload()}
-        style={[styles.buttonPrimary, { backgroundColor: colors.accentPrimary }]}
-      >
-        <Text style={[typography.label, { color: colors.accentOnPrimary }]}>{tr.reports.refresh}</Text>
-      </Pressable>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: radius.md,
-    borderWidth: borderWidth.hairline,
+  flex: { flex: 1 },
+  content: {
     padding: space[4],
     gap: space[3],
+    paddingBottom: 120,
   },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: space[2], alignItems: 'center' },
-  flex: { flex: 1 },
-  button: {
-    paddingHorizontal: space[3],
-    paddingVertical: space[2],
-    borderRadius: radius.sm,
-    borderWidth: borderWidth.hairline,
+  card: {
+    borderRadius: radius.lg,
+    padding: space[4],
+    gap: space[2],
   },
-  buttonPrimary: {
-    minHeight: 44,
+  monthRow: {
+    gap: space[1],
+    marginTop: space[2],
+  },
+  monthHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: space[2],
+  },
+  track: {
+    height: 8,
+    borderRadius: radius.pill,
+    overflow: 'hidden',
+  },
+  fill: {
+    height: 8,
+    borderRadius: radius.pill,
+  },
+  exportRow: {
+    flexDirection: 'row',
+    gap: space[2],
+  },
+  exportBtn: {
+    flex: 1,
+    minHeight: 48,
     borderRadius: radius.md,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: space[2],
   },
 });

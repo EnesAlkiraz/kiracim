@@ -1,19 +1,21 @@
 export const lightColors = {
-  bgCanvas: '#F8FAFC',
+  bgCanvas: '#F4F7FB',
   bgSurface: '#FFFFFF',
-  bgSubtle: '#F1F5F9',
-  borderDefault: '#CBD5E1',
-  textPrimary: '#0F172A',
+  bgSubtle: '#EEF3F8',
+  borderDefault: '#D7E0EA',
+  textPrimary: '#0B1220',
   textSecondary: '#475569',
-  textMuted: '#526071',
+  textMuted: '#64748B',
   accentPrimary: '#0F766E',
   accentOnPrimary: '#FFFFFF',
-  accentSoft: '#E6F4F1',
+  accentSoft: '#E6F7F4',
   accentOnSoft: '#115E59',
+  overlay: 'rgba(11, 18, 32, 0.48)',
+  tabBar: '#FFFFFF',
   statusSuccessFg: '#166534',
   statusSuccessBg: '#DCFCE7',
-  statusWarningFg: '#92400E',
-  statusWarningBg: '#FEF3C7',
+  statusWarningFg: '#9A3412',
+  statusWarningBg: '#FFEDD5',
   statusDangerFg: '#B91C1C',
   statusDangerBg: '#FEE2E2',
   statusInfoFg: '#1E40AF',
@@ -21,10 +23,10 @@ export const lightColors = {
 } as const;
 
 export const darkColors = {
-  bgCanvas: '#0B1120',
-  bgSurface: '#111827',
-  bgSubtle: '#1E293B',
-  borderDefault: '#334155',
+  bgCanvas: '#0B1220',
+  bgSurface: '#121A2B',
+  bgSubtle: '#1B2538',
+  borderDefault: '#2A3850',
   textPrimary: '#F8FAFC',
   textSecondary: '#CBD5E1',
   textMuted: '#94A3B8',
@@ -32,10 +34,12 @@ export const darkColors = {
   accentOnPrimary: '#042F2E',
   accentSoft: '#134E4A',
   accentOnSoft: '#99F6E4',
+  overlay: 'rgba(2, 6, 16, 0.64)',
+  tabBar: '#0E1626',
   statusSuccessFg: '#86EFAC',
   statusSuccessBg: '#14532D',
-  statusWarningFg: '#FDE68A',
-  statusWarningBg: '#451A03',
+  statusWarningFg: '#FDBA74',
+  statusWarningBg: '#7C2D12',
   statusDangerFg: '#FCA5A5',
   statusDangerBg: '#450A0A',
   statusInfoFg: '#93C5FD',
@@ -73,4 +77,11 @@ export const borderWidth = {
 
 export const touchTarget = {
   minHeight: 48,
+} as const;
+
+export const layout = {
+  headerHeight: 52,
+  tabBarHeight: 64,
+  fabSize: 56,
+  screenGutter: 16,
 } as const;

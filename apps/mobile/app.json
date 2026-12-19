@@ -10,7 +10,7 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#F8FAFC"
+      "backgroundColor": "#0b1220"
     },
     "web": {
       "bundler": "metro",
@@ -21,8 +21,8 @@
       "description": "Mülk ve kira yönetimi — mülkler, kiracılar, sözleşmeler ve hatırlatmalar tek yerde.",
       "lang": "tr",
       "scope": "/",
-      "themeColor": "#0F766E",
-      "backgroundColor": "#F8FAFC",
+      "themeColor": "#0b1220",
+      "backgroundColor": "#0b1220",
       "display": "standalone",
       "orientation": "portrait",
       "startUrl": "/",
@@ -37,7 +37,11 @@
     },
     "android": {
       "package": "com.kiracim.app",
-      "allowBackup": false
+      "allowBackup": false,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0b1220"
+      }
     },
     "plugins": ["expo-secure-store", "expo-local-authentication"]
   }

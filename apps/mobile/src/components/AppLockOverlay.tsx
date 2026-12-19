@@ -6,7 +6,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  useColorScheme,
   View,
   type AppStateStatus,
 } from 'react-native';
@@ -20,21 +19,14 @@ import {
   verifyPin,
   type AppLockSettings,
 } from '../services/app-lock';
-import {
-  borderWidth,
-  darkColors,
-  lightColors,
-  radius,
-  space,
-  touchTarget,
-  typography,
-} from '../theme/tokens';
+import { useColors } from '../theme/useColors';
+import { radius, space, touchTarget, typography } from '../theme/tokens';
 
 export function AppLockOverlay(props: {
   active: boolean;
   children: React.ReactNode;
 }): React.JSX.Element {
-  const colors = useColorScheme() === 'dark' ? darkColors : lightColors;
+  const colors = useColors();
   const [locked, setLocked] = useState(false);
   const [settings, setSettings] = useState<AppLockSettings | null>(null);
   const [pinInput, setPinInput] = useState('');
@@ -97,7 +89,7 @@ export function AppLockOverlay(props: {
       <View
         style={[
           styles.card,
-          { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+          { backgroundColor: colors.bgSurface },
         ]}
       >
         <Text style={[typography.titleMd, { color: colors.textPrimary }]}>{tr.appLock.title}</Text>
@@ -155,14 +147,13 @@ const styles = StyleSheet.create({
   },
   card: {
     borderRadius: radius.md,
-    borderWidth: borderWidth.hairline,
     padding: space[4],
     gap: space[3],
   },
   input: {
     minHeight: touchTarget.minHeight,
     borderRadius: radius.sm,
-    borderWidth: borderWidth.hairline,
+    borderWidth: 1,
     paddingHorizontal: space[3],
     fontSize: typography.body.fontSize,
   },
