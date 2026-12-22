@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatMoneyTr } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
 import { tr } from '../locales/tr';
@@ -18,6 +18,22 @@ import {
 import { rememberContractSummary } from '../services/offline-cache';
 import { useColors } from '../theme/useColors';
 import { radius, space, touchTarget, typography } from '../theme/tokens';
+
+function lifecycleLabel(status: LeaseContractDetail['lifecycleStatus']): string {
+  if (status === 'active') return tr.contractDetail.statusActive;
+  if (status === 'completed') return tr.contractDetail.statusCompleted;
+  if (status === 'renewed') return tr.contractDetail.statusRenewed;
+  if (status === 'early_terminated') return tr.contractDetail.statusEarlyTerminated;
+  return status;
+}
+
+function paymentLabel(status: RentPeriodSummary['paymentStatus']): string {
+  if (status === 'pending') return tr.contractDetail.paymentPending;
+  if (status === 'paid') return tr.contractDetail.paymentPaid;
+  if (status === 'partial') return tr.contractDetail.paymentPartial;
+  if (status === 'cancelled') return tr.contractDetail.paymentCancelled;
+  return status;
+}
 
 export function ContractDetailScreen(props: {
   contractId: string;
@@ -39,7 +55,7 @@ export function ContractDetailScreen(props: {
       await rememberContractSummary({
         id: row.id,
         title: `${tr.contractDetail.title} ${row.id.slice(0, 8)}`,
-        subtitle: `${row.startDate} · ${row.lifecycleStatus}`,
+        subtitle: `${row.startDate} · ${lifecycleLabel(row.lifecycleStatus)}`,
         lifecycleStatus: row.lifecycleStatus,
         savedAt: new Date().toISOString(),
       });
@@ -92,7 +108,7 @@ export function ContractDetailScreen(props: {
             {formatMoneyTr(detail.monthlyRentMinor, detail.currency as CurrencyCode)}
           </Text>
           <Text style={[typography.body, { color: colors.textSecondary }]}>
-            {tr.contractDetail.status}: {detail.lifecycleStatus}
+            {tr.contractDetail.status}: {lifecycleLabel(detail.lifecycleStatus)}
           </Text>
           <View style={styles.row}>
             <Text style={[typography.label, styles.flex, { color: colors.textPrimary }]}>
@@ -138,7 +154,7 @@ export function ContractDetailScreen(props: {
                   </Text>
                   <Text style={[typography.caption, { color: colors.textSecondary }]}>
                     {formatMoneyTr(period.amountMinor, period.currency as CurrencyCode)} ·{' '}
-                    {period.paymentStatus}
+                    {paymentLabel(period.paymentStatus)}
                   </Text>
                 </View>
                 {period.paymentStatus === 'pending' || period.paymentStatus === 'partial' ? (
@@ -162,7 +178,15 @@ export function ContractDetailScreen(props: {
             accessibilityRole="button"
             accessibilityLabel={tr.portfolio.archive}
             onPress={() =>
-              void archiveLeaseContract(detail.id, detail.version).then(() => props.onClose())
+              Alert.alert(tr.portfolio.archive, tr.portfolio.archiveContractConfirm, [
+                { text: tr.portfolio.cancel, style: 'cancel' },
+                {
+                  text: tr.portfolio.archive,
+                  style: 'destructive',
+                  onPress: () =>
+                    void archiveLeaseContract(detail.id, detail.version).then(() => props.onClose()),
+                },
+              ])
             }
           >
             <Text style={[typography.label, { color: colors.statusDangerFg }]}>

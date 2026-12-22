@@ -13,7 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { tr } from '../locales/tr';
 import { useColors } from '../theme/useColors';
-import { radius, space, typography } from '../theme/tokens';
+import { radius, space, touchTarget, typography } from '../theme/tokens';
 
 export function FormSheet(props: {
   visible: boolean;
@@ -28,7 +28,8 @@ export function FormSheet(props: {
     <Modal visible={props.visible} transparent animationType="slide" onRequestClose={props.onClose}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 24}
       >
         <Pressable
           accessibilityRole="button"
@@ -56,6 +57,7 @@ export function FormSheet(props: {
               accessibilityRole="button"
               accessibilityLabel={tr.portfolio.closeSheet}
               onPress={props.onClose}
+              hitSlop={8}
               style={styles.close}
             >
               <Ionicons name="close" size={22} color={colors.textSecondary} />
@@ -63,6 +65,7 @@ export function FormSheet(props: {
           </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             contentContainerStyle={styles.body}
             style={styles.flex}
           >
@@ -101,13 +104,13 @@ const styles = StyleSheet.create({
     gap: space[2],
   },
   close: {
-    width: 40,
-    height: 40,
+    width: touchTarget.minHeight,
+    height: touchTarget.minHeight,
     alignItems: 'center',
     justifyContent: 'center',
   },
   body: {
     gap: space[3],
-    paddingBottom: space[4],
+    paddingBottom: space[8],
   },
 });

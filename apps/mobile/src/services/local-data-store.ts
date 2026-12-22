@@ -1,5 +1,5 @@
 import type { LeaseLifecycleStatus, RegisterInput } from '@kiracim/shared';
-import { todayInTimeZone } from '@kiracim/shared';
+import { sanitizeCsvCell, todayInTimeZone } from '@kiracim/shared';
 import type {
   AccountProfile,
   LeaseContractDetail,
@@ -65,7 +65,8 @@ export interface PropertyRentStatus {
   version: number;
   dueDate: string | null;
   amountMinor: number;
-  paymentStatus: 'pending' | 'paid' | 'none';
+  paidAmountMinor: number;
+  paymentStatus: 'pending' | 'paid' | 'partial' | 'none';
 }
 
 type DataListener = () => void;
@@ -105,6 +106,54 @@ function dueDateForMonth(year: number, month: number, paymentDay: number): strin
   const dim = new Date(year, month, 0).getDate();
   const day = Math.min(clampPaymentDay(paymentDay), dim);
   return `${year}-${pad2(month)}-${pad2(day)}`;
+}
+
+function parseYearMonth(value: string): { year: number; month: number } | null {
+  const parts = value.split('-');
+  const year = Number.parseInt(parts[0] ?? '', 10);
+  const month = Number.parseInt(parts[1] ?? '', 10);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) return null;
+  return { year, month };
+}
+
+function monthIndex(year: number, month: number): number {
+  return year * 12 + (month - 1);
+}
+
+function fromMonthIndex(index: number): { year: number; month: number } {
+  return { year: Math.floor(index / 12), month: (index % 12) + 1 };
+}
+
+function remainingAmountMinor(period: RentPeriodRecord): number {
+  const paid = period.paidAmountMinor ?? 0;
+  return Math.max(0, period.amountMinor - paid);
+}
+
+function collectedAmountMinor(period: RentPeriodRecord): number {
+  if (period.paymentStatus === 'paid') return period.paidAmountMinor ?? period.amountMinor;
+  if (period.paymentStatus === 'partial') return period.paidAmountMinor ?? 0;
+  return 0;
+}
+
+function propertyStatusLabel(status: PropertyStatus): string {
+  if (status === 'rented') return 'Kirada';
+  if (status === 'renovation') return 'Tadilatta';
+  return 'Boş';
+}
+
+function formatMinorAsTlCsv(minor: number): string {
+  const sign = minor < 0 ? '-' : '';
+  const abs = Math.abs(Math.trunc(minor));
+  const major = Math.floor(abs / 100);
+  const frac = String(abs % 100).padStart(2, '0');
+  return `${sign}${major},${frac}`;
+}
+
+function contractsForProperty(db: LocalDatabase, propertyId: string): ContractRecord[] {
+  const unitIds = new Set(
+    db.units.filter((unit) => unit.propertyId === propertyId).map((unit) => unit.id),
+  );
+  return db.contracts.filter((contract) => unitIds.has(contract.unitId));
 }
 
 function asKind(value: unknown): PropertyKind {
@@ -164,6 +213,28 @@ function emptyTenantFields(): Pick<
     propertyId: null,
     propertyName: null,
     monthlyRentMinor: null,
+  };
+}
+
+function buildEmptyDb(): LocalDatabase {
+  return {
+    version: 2,
+    profile: {
+      userId: 'local-user',
+      accountId: 'local-account',
+      email: 'yerel@kiracim.local',
+      fullName: 'Yerel Kullanıcı',
+      phone: null,
+      role: 'owner',
+      emailVerified: true,
+      totpEnabled: false,
+      accountStatus: 'active',
+    },
+    properties: [],
+    units: [],
+    tenants: [],
+    contracts: [],
+    rentPeriods: [],
   };
 }
 
@@ -420,18 +491,41 @@ function ensurePropertyUnit(db: LocalDatabase, property: PropertyRecord): UnitRe
   return unit;
 }
 
-function ensureCurrentPeriod(db: LocalDatabase, contract: ContractRecord): RentPeriodRecord {
-  const { year, month } = currentYearMonth();
+function findPeriodForMonth(
+  db: LocalDatabase,
+  contractId: string,
+  year: number,
+  month: number,
+): RentPeriodRecord | undefined {
   const prefix = `${year}-${pad2(month)}`;
-  const existing = db.rentPeriods.find(
+  return db.rentPeriods.find(
     (period) =>
-      period.contractId === contract.id &&
+      period.contractId === contractId &&
       period.dueDate.startsWith(prefix) &&
       period.paymentStatus !== 'cancelled',
   );
+}
+
+function syncPendingPeriod(
+  period: RentPeriodRecord,
+  contract: ContractRecord,
+  year: number,
+  month: number,
+): void {
+  if (period.paymentStatus !== 'pending') return;
+  period.amountMinor = contract.monthlyRentMinor;
+  period.dueDate = dueDateForMonth(year, month, contract.paymentDay);
+}
+
+function ensurePeriodForMonth(
+  db: LocalDatabase,
+  contract: ContractRecord,
+  year: number,
+  month: number,
+): RentPeriodRecord {
+  const existing = findPeriodForMonth(db, contract.id, year, month);
   if (existing) {
-    existing.amountMinor = contract.monthlyRentMinor;
-    existing.dueDate = dueDateForMonth(year, month, contract.paymentDay);
+    syncPendingPeriod(existing, contract, year, month);
     return existing;
   }
   const created: RentPeriodRecord = {
@@ -445,6 +539,35 @@ function ensureCurrentPeriod(db: LocalDatabase, contract: ContractRecord): RentP
   };
   db.rentPeriods.push(created);
   return created;
+}
+
+function ensureCurrentPeriod(db: LocalDatabase, contract: ContractRecord): RentPeriodRecord {
+  const current = currentYearMonth();
+  const start = parseYearMonth(contract.startDate) ?? current;
+  const startIndex = monthIndex(start.year, start.month);
+  const currentIndex = monthIndex(current.year, current.month);
+  const fromIndex = Math.min(startIndex, currentIndex);
+  const toIndex = Math.max(startIndex, currentIndex);
+  const maxSpan = 240;
+  const cappedFrom = Math.max(fromIndex, toIndex - maxSpan);
+
+  let currentPeriod: RentPeriodRecord | null = null;
+  for (let index = cappedFrom; index <= toIndex; index += 1) {
+    const { year, month } = fromMonthIndex(index);
+    const period = ensurePeriodForMonth(db, contract, year, month);
+    if (year === current.year && month === current.month) currentPeriod = period;
+  }
+
+  for (const period of db.rentPeriods) {
+    if (period.contractId !== contract.id || period.paymentStatus !== 'pending') continue;
+    const parsed = parseYearMonth(period.dueDate);
+    if (!parsed) continue;
+    if (monthIndex(parsed.year, parsed.month) > currentIndex) {
+      syncPendingPeriod(period, contract, parsed.year, parsed.month);
+    }
+  }
+
+  return currentPeriod ?? ensurePeriodForMonth(db, contract, current.year, current.month);
 }
 
 function syncUnitOccupancy(db: LocalDatabase, unitId: string): void {
@@ -571,20 +694,38 @@ export async function ensureLocalDatabase(): Promise<LocalDatabase> {
         return migrated;
       }
     }
-    const seeded = buildSeedDb();
-    dbCache = seeded;
-    await setAppStorageItem(DB_KEY, JSON.stringify(seeded));
-    return seeded;
+    const empty = buildEmptyDb();
+    dbCache = empty;
+    await setAppStorageItem(DB_KEY, JSON.stringify(empty));
+    return empty;
   })();
   return initPromise;
 }
 
+async function readStoredProfile(): Promise<AccountProfile | null> {
+  if (dbCache?.profile) return dbCache.profile;
+  const raw = await getAppStorageItem(DB_KEY);
+  if (!raw) return null;
+  const parsed = parseDb(raw);
+  return parsed?.profile ?? null;
+}
+
 export async function resetLocalDatabase(): Promise<void> {
-  dbCache = null;
-  initPromise = null;
-  await deleteAppStorageItem(DB_KEY);
-  await ensureLocalDatabase();
-  notifyListeners();
+  const profile = await readStoredProfile();
+  const empty = buildEmptyDb();
+  if (profile) empty.profile = profile;
+  dbCache = empty;
+  initPromise = Promise.resolve(empty);
+  await persist(empty);
+}
+
+export async function loadLocalSampleData(): Promise<void> {
+  const current = await ensureLocalDatabase();
+  const seeded = buildSeedDb();
+  seeded.profile = current.profile;
+  dbCache = seeded;
+  initPromise = Promise.resolve(seeded);
+  await persist(seeded);
 }
 
 async function withDb<T>(fn: (db: LocalDatabase) => T | Promise<T>): Promise<T> {
@@ -648,7 +789,7 @@ function computePanel(db: LocalDatabase): PanelSummary {
   const today = todayInTimeZone(TZ);
   for (const period of db.rentPeriods) {
     if (period.paymentStatus !== 'pending' && period.paymentStatus !== 'partial') continue;
-    if (period.dueDate > today) continue;
+    if (period.dueDate >= today) continue;
     const contract = db.contracts.find((row) => row.id === period.contractId && !row.archived);
     if (!contract) continue;
     const tenant = db.tenants.find((row) => row.id === contract.tenantId);
@@ -868,6 +1009,9 @@ export async function createLocalProperty(input: {
       paymentDay: clampPaymentDay(input.paymentDay ?? 1),
       notes: input.notes?.trim() ?? '',
     };
+    if (row.status === 'rented') {
+      throw new Error('Kirada durumu için önce kiracı atayın.');
+    }
     db.properties.push(row);
     ensurePropertyUnit(db, row);
     return row;
@@ -896,6 +1040,12 @@ export async function updateLocalProperty(
     const row = db.properties.find((property) => property.id === id && !property.archived);
     if (!row) throw new Error('Mülk bulunamadı.');
     if (row.version !== version) throw new Error('Kayıt başka bir işlemle güncellenmiş.');
+    if (input.status !== undefined) {
+      const nextStatus = asStatus(input.status);
+      if (nextStatus === 'rented' && !row.tenantId) {
+        throw new Error('Kirada durumu için önce kiracı atayın.');
+      }
+    }
     if (input.name !== undefined) row.name = input.name.trim();
     if (input.addressLine !== undefined) row.addressLine = input.addressLine.trim();
     if (input.city !== undefined) row.city = input.city.trim();
@@ -903,10 +1053,11 @@ export async function updateLocalProperty(
     if (input.ageYears !== undefined) row.ageYears = input.ageYears;
     if (input.kind !== undefined) row.kind = asKind(input.kind);
     if (input.status !== undefined) {
-      row.status = asStatus(input.status);
-      if (row.status !== 'rented' && row.tenantId) {
+      const nextStatus = asStatus(input.status);
+      row.status = nextStatus;
+      if (nextStatus !== 'rented' && row.tenantId) {
         unassignTenantInternal(db, row.tenantId);
-        row.status = asStatus(input.status);
+        row.status = nextStatus;
       }
     }
     if (input.monthlyRentMinor !== undefined) row.monthlyRentMinor = Math.max(0, input.monthlyRentMinor);
@@ -1022,31 +1173,37 @@ export async function getLocalPropertyRentStatus(propertyId: string): Promise<Pr
       version: 0,
       dueDate: null,
       amountMinor: property.monthlyRentMinor,
+      paidAmountMinor: 0,
       paymentStatus: 'none',
     };
   }
   const period = ensureCurrentPeriod(db, contract);
   await persist(db, false);
+  const paymentStatus =
+    period.paymentStatus === 'paid' || period.paymentStatus === 'partial'
+      ? period.paymentStatus
+      : 'pending';
   return {
     periodId: period.id,
     version: period.version,
     dueDate: period.dueDate,
     amountMinor: period.amountMinor,
-    paymentStatus: period.paymentStatus === 'paid' ? 'paid' : 'pending',
+    paidAmountMinor: period.paidAmountMinor ?? 0,
+    paymentStatus,
   };
 }
 
 export async function setLocalPropertyRentPaid(
   propertyId: string,
   paid: boolean,
+  amountMinor?: number,
 ): Promise<PropertyRentStatus> {
   await withDb((db) => {
     const contract = activeContractForProperty(db, propertyId);
     if (!contract) throw new Error('Bu mülkte aktif kira yok.');
     const period = ensureCurrentPeriod(db, contract);
     if (paid) {
-      period.paymentStatus = 'paid';
-      period.paidAmountMinor = period.amountMinor;
+      applyRentCollection(period, amountMinor);
     } else {
       period.paymentStatus = 'pending';
       period.paidAmountMinor = 0;
@@ -1307,9 +1464,33 @@ export async function getLocalContract(contractId: string): Promise<LeaseContrac
 
 export async function listLocalRentPeriods(contractId: string): Promise<RentPeriodSummary[]> {
   const db = await ensureLocalDatabase();
+  syncDerivedFields(db);
+  await persist(db, false);
   return db.rentPeriods
     .filter((period) => period.contractId === contractId && period.paymentStatus !== 'cancelled')
     .sort((a, b) => b.dueDate.localeCompare(a.dueDate));
+}
+
+function applyRentCollection(period: RentPeriodRecord, collectedMinor?: number): void {
+  if (period.paymentStatus === 'cancelled') {
+    throw new Error('İptal edilen kira dönemi tahsil edilemez.');
+  }
+  if (period.paymentStatus === 'paid') {
+    throw new Error('Bu kira dönemi zaten ödendi.');
+  }
+  const remaining = remainingAmountMinor(period);
+  const collected = collectedMinor ?? remaining;
+  if (!Number.isFinite(collected) || collected <= 0) {
+    throw new Error('Tahsilat tutarı geçersiz.');
+  }
+  const nextPaid = (period.paidAmountMinor ?? 0) + collected;
+  if (nextPaid >= period.amountMinor) {
+    period.paymentStatus = 'paid';
+    period.paidAmountMinor = period.amountMinor;
+    return;
+  }
+  period.paymentStatus = 'partial';
+  period.paidAmountMinor = nextPaid;
 }
 
 export async function markLocalRentPeriodPaid(
@@ -1321,13 +1502,22 @@ export async function markLocalRentPeriodPaid(
     const row = db.rentPeriods.find((period) => period.id === periodId);
     if (!row) throw new Error('Kira dönemi bulunamadı.');
     if (row.version !== version) throw new Error('Kayıt başka bir işlemle güncellenmiş.');
-    if (partialAmountMinor !== undefined && partialAmountMinor < row.amountMinor) {
-      row.paymentStatus = 'partial';
-      row.paidAmountMinor = partialAmountMinor;
-    } else {
-      row.paymentStatus = 'paid';
-      row.paidAmountMinor = row.amountMinor;
-    }
+    applyRentCollection(row, partialAmountMinor);
+    row.version += 1;
+    return row;
+  });
+}
+
+export async function revertLocalRentPeriodPayment(
+  periodId: string,
+  version: number,
+): Promise<RentPeriodSummary> {
+  return withDb((db) => {
+    const row = db.rentPeriods.find((period) => period.id === periodId);
+    if (!row) throw new Error('Kira dönemi bulunamadı.');
+    if (row.version !== version) throw new Error('Kayıt başka bir işlemle güncellenmiş.');
+    row.paymentStatus = 'pending';
+    row.paidAmountMinor = 0;
     row.version += 1;
     return row;
   });
@@ -1336,6 +1526,7 @@ export async function markLocalRentPeriodPaid(
 export async function getLocalPanelSummary(): Promise<PanelSummary> {
   const db = await ensureLocalDatabase();
   syncDerivedFields(db);
+  await persist(db, false);
   return computePanel(db);
 }
 
@@ -1350,16 +1541,15 @@ export async function localGlobalSearch(query: string): Promise<SearchHit[]> {
     if (
       matchQuery(property.name, q) ||
       matchQuery(`${property.district} ${property.city}`, q) ||
+      matchQuery(property.addressLine, q) ||
       matchQuery(property.tenantName ?? '', q) ||
       matchQuery(property.notes, q)
     ) {
-      const statusLabel =
-        property.status === 'rented' ? 'Kirada' : property.status === 'renovation' ? 'Tadilatta' : 'Boş';
       hits.push({
         type: 'property',
         id: property.id,
         title: property.name,
-        subtitle: `${property.district} / ${property.city} · ${statusLabel}`,
+        subtitle: `${property.district} / ${property.city} · ${propertyStatusLabel(property.status)}`,
         propertyId: property.id,
         ...(property.tenantId ? { tenantId: property.tenantId } : {}),
       });
@@ -1382,6 +1572,37 @@ export async function localGlobalSearch(query: string): Promise<SearchHit[]> {
           : (tenant.phone ?? 'Mülk atanmamış'),
         tenantId: tenant.id,
         ...(tenant.propertyId ? { propertyId: tenant.propertyId } : {}),
+      });
+    }
+  }
+
+  for (const contract of db.contracts) {
+    if (contract.archived) continue;
+    const tenant = db.tenants.find((row) => row.id === contract.tenantId);
+    const unit = db.units.find((row) => row.id === contract.unitId);
+    const property = unit ? db.properties.find((row) => row.id === unit.propertyId) : undefined;
+    const haystack = [
+      tenant?.fullName ?? '',
+      property?.name ?? '',
+      property?.addressLine ?? '',
+      contract.startDate,
+      contract.endDate ?? '',
+      'sözleşme',
+      contract.lifecycleStatus === 'active' ? 'aktif' : 'tamamlandı',
+    ].join(' ');
+    if (
+      matchQuery(haystack, q) ||
+      matchQuery(tenant?.fullName ?? '', q) ||
+      matchQuery(property?.name ?? '', q) ||
+      matchQuery(contract.startDate, q)
+    ) {
+      hits.push({
+        type: 'contract',
+        id: contract.id,
+        title: 'Sözleşme',
+        subtitle: `${tenant?.fullName ?? 'Kiracı'} · ${property?.name ?? 'Mülk'} · ${contract.startDate}`,
+        ...(property?.id ? { propertyId: property.id } : {}),
+        ...(tenant?.id ? { tenantId: tenant.id } : {}),
       });
     }
   }
@@ -1415,27 +1636,22 @@ export async function getLocalRentYieldReport(): Promise<RentYieldRow[]> {
   syncDerivedFields(db);
   const rows: RentYieldRow[] = [];
   const { year } = currentYearMonth();
+  const yearPrefix = String(year);
 
   for (const property of activeProperties(db)) {
-    const contract = activeContractForProperty(db, property.id);
+    const contractIds = new Set(contractsForProperty(db, property.id).map((contract) => contract.id));
     let collectedYtdMinor = 0;
-    if (contract) {
-      for (const period of db.rentPeriods) {
-        if (period.contractId !== contract.id) continue;
-        if (!period.dueDate.startsWith(String(year))) continue;
-        if (period.paymentStatus === 'paid' || period.paymentStatus === 'partial') {
-          collectedYtdMinor += period.paidAmountMinor ?? 0;
-        }
+    for (const period of db.rentPeriods) {
+      if (!contractIds.has(period.contractId)) continue;
+      if (!period.dueDate.startsWith(yearPrefix)) continue;
+      if (period.paymentStatus === 'paid' || period.paymentStatus === 'partial') {
+        collectedYtdMinor += collectedAmountMinor(period);
       }
     }
     rows.push({
+      propertyId: property.id,
       propertyName: property.name,
-      unitLabel:
-        property.status === 'renovation'
-          ? 'Tadilatta'
-          : property.status === 'vacant'
-            ? 'Boş'
-            : 'Kirada',
+      unitLabel: propertyStatusLabel(property.status),
       tenantName: property.tenantName,
       currentMonthlyRentMinor: property.monthlyRentMinor,
       currency: 'TRY',
@@ -1454,15 +1670,17 @@ export async function getLocalYearlySummary(currency = 'TRY'): Promise<YearlyRen
     const prefix = `${year}-${pad2(month)}`;
     let expectedMinor = 0;
     let recordedMinor = 0;
-    for (const property of activeProperties(db).filter((row) => row.status === 'rented')) {
-      expectedMinor += property.monthlyRentMinor;
-      const contract = activeContractForProperty(db, property.id);
+    for (const period of db.rentPeriods) {
+      if (period.paymentStatus === 'cancelled') continue;
+      if (!period.dueDate.startsWith(prefix)) continue;
+      const contract = db.contracts.find((row) => row.id === period.contractId);
       if (!contract || contract.currency !== currency) continue;
-      for (const period of db.rentPeriods) {
-        if (period.contractId !== contract.id || !period.dueDate.startsWith(prefix)) continue;
-        if (period.paymentStatus === 'paid' || period.paymentStatus === 'partial') {
-          recordedMinor += period.paidAmountMinor ?? 0;
-        }
+      const unit = db.units.find((row) => row.id === contract.unitId);
+      const property = unit ? db.properties.find((row) => row.id === unit.propertyId) : undefined;
+      if (!property || property.archived) continue;
+      expectedMinor += period.amountMinor;
+      if (period.paymentStatus === 'paid' || period.paymentStatus === 'partial') {
+        recordedMinor += collectedAmountMinor(period);
       }
     }
     return { month, expectedMinor, recordedMinor };
@@ -1480,19 +1698,40 @@ export async function getLocalYearlySummary(currency = 'TRY'): Promise<YearlyRen
 export async function exportLocalRentYield(format: 'csv' | 'json'): Promise<string> {
   const rows = await getLocalRentYieldReport();
   if (format === 'json') return JSON.stringify({ items: rows }, null, 2);
-  const header = 'property,unit,tenant,monthlyRent,collectedYtd';
+  const header = ['Mülk', 'Durum', 'Kiracı', 'Aylık kira', 'Yıllık tahsilat']
+    .map((cell) => sanitizeCsvCell(cell))
+    .join(';');
   const body = rows
     .map((row) =>
       [
-        row.propertyName,
-        row.unitLabel,
-        row.tenantName ?? '',
-        row.currentMonthlyRentMinor ?? '',
-        row.collectedYtdMinor,
-      ]
-        .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
-        .join(','),
+        sanitizeCsvCell(row.propertyName),
+        sanitizeCsvCell(row.unitLabel),
+        sanitizeCsvCell(row.tenantName ?? ''),
+        sanitizeCsvCell(
+          row.currentMonthlyRentMinor !== null ? formatMinorAsTlCsv(row.currentMonthlyRentMinor) : '',
+        ),
+        sanitizeCsvCell(formatMinorAsTlCsv(row.collectedYtdMinor)),
+      ].join(';'),
     )
     .join('\n');
-  return `${header}\n${body}`;
+  return `\uFEFF${header}\n${body}`;
+}
+
+export async function exportLocalDatabaseBackup(): Promise<string> {
+  const db = await ensureLocalDatabase();
+  syncDerivedFields(db);
+  return JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      version: db.version,
+      profile: db.profile,
+      properties: db.properties,
+      units: db.units,
+      tenants: db.tenants,
+      contracts: db.contracts,
+      rentPeriods: db.rentPeriods,
+    },
+    null,
+    2,
+  );
 }

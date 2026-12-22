@@ -2,13 +2,22 @@ import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { formatMoneyTr } from '@kiracim/shared';
+import { FormSheet } from '../components/FormSheet';
 import { tr } from '../locales/tr';
-import { ApiClientError, globalSearch, type SearchHit } from '../services/api-client';
-import { loadRecentSearches, rememberSearch } from '../services/recent-searches';
+import {
+  ApiClientError,
+  getTenant,
+  globalSearch,
+  type SearchHit,
+  type TenantSummary,
+} from '../services/api-client';
+import { clearRecentSearches, loadRecentSearches, rememberSearch } from '../services/recent-searches';
 import { useColors } from '../theme/useColors';
 import { radius, space, touchTarget, typography } from '../theme/tokens';
+import { formatDateTr } from '../utils/format-date';
 
-type SearchFilter = 'all' | 'property' | 'tenant';
+type SearchFilter = 'all' | 'property' | 'tenant' | 'rent';
 
 export function SearchScreen(props: {
   onOpenContract?: (contractId: string) => void;
@@ -23,6 +32,7 @@ export function SearchScreen(props: {
   const [filter, setFilter] = useState<SearchFilter>('all');
   const [errorText, setErrorText] = useState<string | null>(null);
   const [searched, setSearched] = useState(false);
+  const [detailTenant, setDetailTenant] = useState<TenantSummary | null>(null);
 
   useEffect(() => {
     void loadRecentSearches().then(setRecent);
@@ -58,154 +68,248 @@ export function SearchScreen(props: {
     return hits.filter((hit) => hit.type === filter);
   }, [filter, hits]);
 
-  return (
-    <ScrollView
-      style={styles.flex}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled"
-    >
-      <View
-        style={[
-          styles.searchBox,
-          { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
-        ]}
+  const isBrowse = query.trim().length === 0;
+  const groupedBrowse = isBrowse && filter === 'all';
+  const propertyHits = hits.filter((hit) => hit.type === 'property');
+  const tenantHits = hits.filter((hit) => hit.type === 'tenant');
+  const rentHits = hits.filter((hit) => hit.type === 'rent');
+
+  async function openTenantDetail(tenantId: string): Promise<void> {
+    try {
+      const tenant = await getTenant(tenantId);
+      setDetailTenant(tenant);
+    } catch (err) {
+      setErrorText(err instanceof ApiClientError ? err.message : tr.search.loadError);
+    }
+  }
+
+  function openHit(hit: SearchHit): void {
+    if (hit.type === 'contract' && props.onOpenContract) {
+      props.onOpenContract(hit.id);
+      return;
+    }
+    if ((hit.type === 'property' || hit.type === 'rent') && hit.propertyId && props.onOpenProperty) {
+      props.onOpenProperty(hit.propertyId);
+      return;
+    }
+    if (hit.type === 'property' && props.onOpenProperty) {
+      props.onOpenProperty(hit.id);
+      return;
+    }
+    if (hit.type === 'tenant') {
+      void openTenantDetail(hit.tenantId ?? hit.id);
+    }
+  }
+
+  function renderHit(hit: SearchHit): React.JSX.Element {
+    return (
+      <Pressable
+        key={`${hit.type}:${hit.id}`}
+        accessibilityRole="button"
+        onPress={() => openHit(hit)}
+        style={[styles.hit, { backgroundColor: colors.bgSurface }]}
       >
-        <Ionicons name="search" size={18} color={colors.textMuted} />
-        <TextInput
-          accessibilityLabel={tr.search.placeholder}
-          value={query}
-          onChangeText={setQuery}
-          onSubmitEditing={() => void runSearch(query, true)}
-          placeholder={tr.search.placeholder}
-          placeholderTextColor={colors.textMuted}
-          style={[styles.input, { color: colors.textPrimary }]}
-        />
-        {query.length > 0 ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={tr.search.clear}
-            onPress={() => {
-              setQuery('');
-            }}
-            style={styles.clear}
-          >
-            <Ionicons name="close-circle" size={18} color={colors.textMuted} />
-          </Pressable>
-        ) : null}
-      </View>
+        <View style={[styles.hitIcon, { backgroundColor: colors.accentSoft }]}>
+          <Ionicons
+            name={
+              hit.type === 'property'
+                ? 'business-outline'
+                : hit.type === 'tenant'
+                  ? 'person-outline'
+                  : hit.type === 'rent'
+                    ? 'cash-outline'
+                    : 'document-text-outline'
+            }
+            size={16}
+            color={colors.accentOnSoft}
+          />
+        </View>
+        <View style={styles.flex}>
+          <Text style={[typography.label, { color: colors.textPrimary }]}>{hit.title}</Text>
+          <Text style={[typography.caption, { color: colors.textSecondary }]}>{hit.subtitle}</Text>
+        </View>
+      </Pressable>
+    );
+  }
 
-      <View style={styles.chips}>
-        {(
-          [
-            ['all', tr.search.filterAll],
-            ['property', tr.search.filterProperty],
-            ['tenant', tr.search.filterTenant],
-          ] as const
-        ).map(([key, label]) => {
-          const active = filter === key;
-          return (
+  function renderGroup(title: string, items: SearchHit[]): React.JSX.Element | null {
+    if (items.length === 0) return null;
+    return (
+      <View style={styles.group}>
+        <Text style={[typography.caption, { color: colors.textSecondary }]}>{title}</Text>
+        {items.map((hit) => renderHit(hit))}
+      </View>
+    );
+  }
+
+  return (
+    <>
+      <ScrollView
+        style={styles.flex}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View
+          style={[
+            styles.searchBox,
+            { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+          ]}
+        >
+          <Ionicons name="search" size={18} color={colors.textMuted} />
+          <TextInput
+            accessibilityLabel={tr.search.placeholder}
+            value={query}
+            onChangeText={setQuery}
+            onSubmitEditing={() => void runSearch(query, true)}
+            placeholder={tr.search.placeholder}
+            placeholderTextColor={colors.textMuted}
+            style={[styles.input, { color: colors.textPrimary }]}
+          />
+          {query.length > 0 ? (
             <Pressable
-              key={key}
               accessibilityRole="button"
-              accessibilityLabel={label}
-              onPress={() => setFilter(key)}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: active ? colors.accentPrimary : colors.bgSurface,
-                  borderColor: active ? colors.accentPrimary : colors.borderDefault,
-                },
-              ]}
+              accessibilityLabel={tr.search.clear}
+              onPress={() => {
+                setQuery('');
+              }}
+              hitSlop={8}
+              style={styles.clear}
             >
-              <Text
-                style={[
-                  typography.caption,
-                  { color: active ? colors.accentOnPrimary : colors.textSecondary },
-                ]}
-              >
-                {label}
-              </Text>
+              <Ionicons name="close-circle" size={18} color={colors.textMuted} />
             </Pressable>
-          );
-        })}
-      </View>
+          ) : null}
+        </View>
 
-      {recent.length > 0 && query.trim().length === 0 ? (
-        <>
-          <Text style={[typography.caption, { color: colors.textSecondary }]}>{tr.search.recent}</Text>
-          <View style={styles.chips}>
-            {recent.map((item) => (
+        <View style={styles.chips}>
+          {(
+            [
+              ['all', tr.search.filterAll],
+              ['property', tr.search.filterProperty],
+              ['tenant', tr.search.filterTenant],
+              ['rent', tr.search.filterRent],
+            ] as const
+          ).map(([key, label]) => {
+            const active = filter === key;
+            return (
               <Pressable
-                key={item}
+                key={key}
                 accessibilityRole="button"
-                onPress={() => {
-                  setQuery(item);
-                  void runSearch(item, true);
-                }}
+                accessibilityLabel={label}
+                onPress={() => setFilter(key)}
                 style={[
                   styles.chip,
-                  { backgroundColor: colors.bgSubtle, borderColor: colors.borderDefault },
+                  {
+                    backgroundColor: active ? colors.accentPrimary : colors.bgSurface,
+                    borderColor: active ? colors.accentPrimary : colors.borderDefault,
+                  },
                 ]}
               >
-                <Ionicons name="time-outline" size={14} color={colors.textMuted} />
-                <Text style={[typography.caption, { color: colors.textPrimary }]}>{item}</Text>
+                <Text
+                  style={[
+                    typography.caption,
+                    { color: active ? colors.accentOnPrimary : colors.textSecondary },
+                  ]}
+                >
+                  {label}
+                </Text>
               </Pressable>
-            ))}
-          </View>
-        </>
-      ) : null}
+            );
+          })}
+        </View>
 
-      {errorText ? (
-        <Text style={[typography.caption, { color: colors.statusDangerFg }]}>{errorText}</Text>
-      ) : null}
-      {visibleHits.length === 0 && searched && !errorText ? (
-        <Text style={[typography.body, { color: colors.textMuted }]}>{tr.search.empty}</Text>
-      ) : null}
-      {visibleHits.map((hit) => (
-        <Pressable
-          key={`${hit.type}:${hit.id}`}
-          accessibilityRole="button"
-          onPress={() => {
-            if (hit.type === 'contract' && props.onOpenContract) {
-              props.onOpenContract(hit.id);
-              return;
-            }
-            if ((hit.type === 'property' || hit.type === 'rent') && hit.propertyId && props.onOpenProperty) {
-              props.onOpenProperty(hit.propertyId);
-              return;
-            }
-            if (hit.type === 'property' && props.onOpenProperty) {
-              props.onOpenProperty(hit.id);
-              return;
-            }
-            if (hit.type === 'tenant' && props.onOpenTenant) {
-              props.onOpenTenant(hit.id);
-            }
-          }}
-          style={[styles.hit, { backgroundColor: colors.bgSurface }]}
-        >
-          <View style={[styles.hitIcon, { backgroundColor: colors.accentSoft }]}>
-            <Ionicons
-              name={
-                hit.type === 'property'
-                  ? 'business-outline'
-                  : hit.type === 'tenant'
-                    ? 'person-outline'
-                    : hit.type === 'rent'
-                      ? 'cash-outline'
-                      : 'document-text-outline'
-              }
-              size={16}
-              color={colors.accentOnSoft}
-            />
-          </View>
-          <View style={styles.flex}>
-            <Text style={[typography.label, { color: colors.textPrimary }]}>{hit.title}</Text>
-            <Text style={[typography.caption, { color: colors.textSecondary }]}>{hit.subtitle}</Text>
-          </View>
-        </Pressable>
-      ))}
-    </ScrollView>
+        {recent.length > 0 && query.trim().length === 0 ? (
+          <>
+            <View style={styles.recentHead}>
+              <Text style={[typography.caption, { color: colors.textSecondary }]}>{tr.search.recent}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tr.search.clear}
+                onPress={() => {
+                  void clearRecentSearches().then(() => setRecent([]));
+                }}
+              >
+                <Text style={[typography.caption, { color: colors.accentPrimary }]}>{tr.search.clear}</Text>
+              </Pressable>
+            </View>
+            <View style={styles.chips}>
+              {recent.map((item) => (
+                <Pressable
+                  key={item}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setQuery(item);
+                    void runSearch(item, true);
+                  }}
+                  style={[
+                    styles.chip,
+                    { backgroundColor: colors.bgSubtle, borderColor: colors.borderDefault },
+                  ]}
+                >
+                  <Ionicons name="time-outline" size={14} color={colors.textMuted} />
+                  <Text style={[typography.caption, { color: colors.textPrimary }]}>{item}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </>
+        ) : null}
+
+        {errorText ? (
+          <Text style={[typography.caption, { color: colors.statusDangerFg }]}>{errorText}</Text>
+        ) : null}
+
+        {groupedBrowse ? (
+          <>
+            <Text style={[typography.caption, { color: colors.textMuted }]}>{tr.search.browseHint}</Text>
+            {propertyHits.length === 0 && tenantHits.length === 0 && rentHits.length === 0 && searched && !errorText ? (
+              <Text style={[typography.body, { color: colors.textMuted }]}>{tr.search.empty}</Text>
+            ) : null}
+            {renderGroup(tr.search.filterProperty, propertyHits)}
+            {renderGroup(tr.search.filterTenant, tenantHits)}
+            {renderGroup(tr.search.groupRents, rentHits)}
+          </>
+        ) : (
+          <>
+            {visibleHits.length === 0 && searched && !errorText ? (
+              <Text style={[typography.body, { color: colors.textMuted }]}>{tr.search.empty}</Text>
+            ) : null}
+            {visibleHits.map((hit) => renderHit(hit))}
+          </>
+        )}
+      </ScrollView>
+
+      <FormSheet
+        visible={Boolean(detailTenant)}
+        title={tr.portfolio.tenantDetail}
+        onClose={() => setDetailTenant(null)}
+      >
+        {detailTenant ? (
+          <>
+            <Text style={[typography.titleMd, { color: colors.textPrimary }]}>{detailTenant.fullName}</Text>
+            <Text style={[typography.body, { color: colors.textSecondary }]}>
+              {tr.portfolio.phone}: {detailTenant.phone ?? '—'}
+            </Text>
+            <Text style={[typography.body, { color: colors.textSecondary }]}>
+              {tr.portfolio.email}: {detailTenant.email ?? '—'}
+            </Text>
+            <Text style={[typography.body, { color: colors.textSecondary }]}>
+              {tr.portfolio.linkedProperty}: {detailTenant.propertyName ?? tr.portfolio.unassigned}
+            </Text>
+            <Text style={[typography.body, { color: colors.textSecondary }]}>
+              {tr.portfolio.monthlyRent}:{' '}
+              {detailTenant.monthlyRentMinor
+                ? formatMoneyTr(detailTenant.monthlyRentMinor, 'TRY')
+                : '—'}
+            </Text>
+            <Text style={[typography.body, { color: colors.textSecondary }]}>
+              {tr.portfolio.startDate}: {formatDateTr(detailTenant.startDate)}
+            </Text>
+            <Text style={[typography.body, { color: colors.textSecondary }]}>
+              {tr.portfolio.endDate}: {formatDateTr(detailTenant.endDate)}
+            </Text>
+          </>
+        ) : null}
+      </FormSheet>
+    </>
   );
 }
 
@@ -231,8 +335,8 @@ const styles = StyleSheet.create({
     fontSize: typography.body.fontSize,
   },
   clear: {
-    width: 32,
-    height: 32,
+    width: touchTarget.minHeight,
+    height: touchTarget.minHeight,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -249,6 +353,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space[1],
+  },
+  recentHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  group: {
+    gap: space[2],
   },
   hit: {
     borderRadius: radius.lg,

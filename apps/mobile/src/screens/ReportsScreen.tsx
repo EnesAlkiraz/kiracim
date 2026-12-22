@@ -31,7 +31,10 @@ const MONTH_NAMES = [
   'Ara',
 ] as const;
 
-export function ReportsScreen(props: { refreshKey?: number }): React.JSX.Element {
+export function ReportsScreen(props: {
+  refreshKey?: number;
+  onOpenProperty?: (propertyId: string) => void;
+}): React.JSX.Element {
   const colors = useColors();
   const [yieldRows, setYieldRows] = useState<RentYieldRow[]>([]);
   const [yearly, setYearly] = useState<YearlyRentSummary | null>(null);
@@ -57,16 +60,24 @@ export function ReportsScreen(props: { refreshKey?: number }): React.JSX.Element
     setExportInfo(null);
     try {
       const body = await exportInsightsReport('rent_yield', format);
-      downloadTextFile(
+      const downloaded = downloadTextFile(
         format === 'csv' ? 'kiracim-rapor.csv' : 'kiracim-rapor.json',
         body,
         format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json',
       );
+      if (!downloaded) {
+        setExportInfo(tr.reports.exportUnsupported);
+        return;
+      }
       setExportInfo(format === 'csv' ? tr.reports.exportCsvReady : tr.reports.exportJsonReady);
     } catch (err) {
       setErrorText(err instanceof ApiClientError ? err.message : tr.reports.loadError);
     }
   }
+
+  const remainingMinor = yearly
+    ? Math.max(0, yearly.totalExpectedMinor - yearly.totalRecordedMinor)
+    : 0;
 
   return (
     <ScrollView
@@ -78,13 +89,48 @@ export function ReportsScreen(props: { refreshKey?: number }): React.JSX.Element
         <Text style={[typography.caption, { color: colors.statusDangerFg }]}>{errorText}</Text>
       ) : null}
 
+      {yearly ? (
+        <View style={[styles.card, { backgroundColor: colors.bgSurface }]}>
+          <Text style={[typography.label, { color: colors.textPrimary }]}>
+            {tr.reports.yearlyTotals} ({yearly.year})
+          </Text>
+          <View style={styles.totalRow}>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              {tr.reports.yearlyExpected}
+            </Text>
+            <Text style={[typography.body, { color: colors.textPrimary }]}>
+              {formatMoneyTr(yearly.totalExpectedMinor, yearly.currency as CurrencyCode)}
+            </Text>
+          </View>
+          <View style={styles.totalRow}>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              {tr.reports.yearlyRecorded}
+            </Text>
+            <Text style={[typography.body, { color: colors.textPrimary }]}>
+              {formatMoneyTr(yearly.totalRecordedMinor, yearly.currency as CurrencyCode)}
+            </Text>
+          </View>
+          <View style={styles.totalRow}>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              {tr.reports.yearlyRemaining}
+            </Text>
+            <Text style={[typography.body, { color: colors.textPrimary }]}>
+              {formatMoneyTr(remainingMinor, yearly.currency as CurrencyCode)}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
       <Text style={[typography.label, { color: colors.textSecondary }]}>{tr.reports.rentYield}</Text>
       {yieldRows.length === 0 ? (
         <Text style={[typography.body, { color: colors.textMuted }]}>{tr.reports.empty}</Text>
       ) : (
         yieldRows.map((row) => (
-          <View
-            key={`${row.propertyName}:${row.unitLabel}`}
+          <Pressable
+            key={row.propertyId}
+            accessibilityRole="button"
+            accessibilityLabel={row.propertyName}
+            onPress={() => props.onOpenProperty?.(row.propertyId)}
             style={[styles.card, { backgroundColor: colors.bgSurface }]}
           >
             <Text style={[typography.label, { color: colors.textPrimary }]}>
@@ -98,7 +144,11 @@ export function ReportsScreen(props: { refreshKey?: number }): React.JSX.Element
                 ? formatMoneyTr(row.currentMonthlyRentMinor, row.currency as CurrencyCode)
                 : '—'}
             </Text>
-          </View>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              {tr.reports.collectedYtd}:{' '}
+              {formatMoneyTr(row.collectedYtdMinor, (row.currency ?? 'TRY') as CurrencyCode)}
+            </Text>
+          </Pressable>
         ))
       )}
 
@@ -155,7 +205,19 @@ export function ReportsScreen(props: { refreshKey?: number }): React.JSX.Element
         </Pressable>
       </View>
       {exportInfo ? (
-        <Text style={[typography.caption, { color: colors.statusSuccessFg }]}>{exportInfo}</Text>
+        <Text
+          style={[
+            typography.caption,
+            {
+              color:
+                exportInfo === tr.reports.exportUnsupported
+                  ? colors.statusWarningFg
+                  : colors.statusSuccessFg,
+            },
+          ]}
+        >
+          {exportInfo}
+        </Text>
       ) : null}
     </ScrollView>
   );
@@ -171,6 +233,12 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: radius.lg,
     padding: space[4],
+    gap: space[2],
+  },
+  totalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     gap: space[2],
   },
   monthRow: {

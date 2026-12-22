@@ -101,6 +101,7 @@ export interface SearchHit {
 }
 
 export interface RentYieldRow {
+  propertyId: string;
   propertyName: string;
   unitLabel: string;
   tenantName: string | null;

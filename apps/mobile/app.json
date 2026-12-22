@@ -38,6 +38,7 @@
     "android": {
       "package": "com.kiracim.app",
       "allowBackup": false,
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0066ff"

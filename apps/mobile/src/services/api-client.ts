@@ -29,6 +29,7 @@ import {
   createLocalUnit,
   deleteLocalMaintenanceNote,
   ensureLocalDatabase,
+  exportLocalDatabaseBackup,
   exportLocalRentYield,
   getLocalContract,
   getLocalProperty,
@@ -46,6 +47,8 @@ import {
   listLocalUnits,
   localGlobalSearch,
   markLocalRentPeriodPaid,
+  revertLocalRentPeriodPayment,
+  loadLocalSampleData,
   registerLocalAccount,
   resetLocalDatabase,
   setLocalPropertyRentPaid,
@@ -219,8 +222,9 @@ export async function getPropertyRentStatus(propertyId: string): Promise<Propert
 export async function setPropertyRentPaid(
   propertyId: string,
   paid: boolean,
+  amountMinor?: number,
 ): Promise<PropertyRentStatus> {
-  return wrap(() => setLocalPropertyRentPaid(propertyId, paid));
+  return wrap(() => setLocalPropertyRentPaid(propertyId, paid, amountMinor));
 }
 
 export async function archiveProperty(id: string, version: number): Promise<void> {
@@ -324,8 +328,19 @@ export async function listRentPeriods(contractId: string): Promise<RentPeriodSum
   return listLocalRentPeriods(contractId);
 }
 
-export async function markRentPeriodPaid(periodId: string, version: number): Promise<RentPeriodSummary> {
-  return wrap(() => markLocalRentPeriodPaid(periodId, version));
+export async function markRentPeriodPaid(
+  periodId: string,
+  version: number,
+  partialAmountMinor?: number,
+): Promise<RentPeriodSummary> {
+  return wrap(() => markLocalRentPeriodPaid(periodId, version, partialAmountMinor));
+}
+
+export async function revertRentPeriodPayment(
+  periodId: string,
+  version: number,
+): Promise<RentPeriodSummary> {
+  return wrap(() => revertLocalRentPeriodPayment(periodId, version));
 }
 
 export async function fetchPanelSummary(_signal?: AbortSignal): Promise<PanelSummary> {
@@ -351,6 +366,14 @@ export async function exportInsightsReport(
   return exportLocalRentYield(format);
 }
 
+export async function exportLocalDataBackup(): Promise<string> {
+  return wrap(() => exportLocalDatabaseBackup());
+}
+
 export async function resetLocalAppData(): Promise<void> {
   return wrap(() => resetLocalDatabase());
+}
+
+export async function loadSampleAppData(): Promise<void> {
+  return wrap(() => loadLocalSampleData());
 }

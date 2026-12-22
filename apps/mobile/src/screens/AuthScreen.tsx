@@ -109,6 +109,10 @@ export function AuthScreen(): React.JSX.Element {
                     setPendingAddProperty(true);
                     setSection('portfolio');
                   }}
+                  onOpenProperty={(propertyId) => {
+                    setPendingPropertyId(propertyId);
+                    setSection('portfolio');
+                  }}
                 />
               ) : null}
               {section === 'search' ? (
@@ -125,7 +129,15 @@ export function AuthScreen(): React.JSX.Element {
                   }}
                 />
               ) : null}
-              {section === 'reports' ? <ReportsScreen refreshKey={dashboardKey} /> : null}
+              {section === 'reports' ? (
+                <ReportsScreen
+                  refreshKey={dashboardKey}
+                  onOpenProperty={(propertyId) => {
+                    setPendingPropertyId(propertyId);
+                    setSection('portfolio');
+                  }}
+                />
+              ) : null}
               {section === 'portfolio' ? (
                 <PortfolioScreen
                   onOpenContract={openContract}

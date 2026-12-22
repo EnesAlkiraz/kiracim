@@ -1,10 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { formatMoneyTr } from '@kiracim/shared';
+import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { formatMoneyTr, parseMajorAmountToMinor, todayInTimeZone } from '@kiracim/shared';
 import { FormSheet } from './FormSheet';
 import { tr } from '../locales/tr';
+import { formatDateTr, isPaymentDayOutOfRange } from '../utils/format-date';
+import { rentBadgeKind, rentBadgeLabel } from '../utils/rent-status';
 import {
   addMaintenanceNote,
   ApiClientError,
@@ -13,8 +15,11 @@ import {
   deleteMaintenanceNote,
   getProperty,
   getPropertyRentStatus,
+  listContractsForUnit,
   listTenants,
-  setPropertyRentPaid,
+  listUnits,
+  markRentPeriodPaid,
+  revertRentPeriodPayment,
   toggleMaintenanceNote,
   unassignTenantFromProperty,
   updateProperty,
@@ -30,10 +35,22 @@ function majorFromMinor(value: number): string {
   return String(value / 100);
 }
 
-function parseMajor(value: string): number {
-  const parsed = Number.parseFloat(value.replace(',', '.'));
-  if (!Number.isFinite(parsed) || parsed < 0) return 0;
-  return Math.round(parsed * 100);
+function parseRequiredRent(value: string): number | null {
+  const minor = parseMajorAmountToMinor(value);
+  if (minor === null || minor <= 0) return null;
+  return minor;
+}
+
+function parseOptionalAmount(value: string): number | null {
+  if (!value.trim()) return 0;
+  return parseMajorAmountToMinor(value);
+}
+
+function confirmAction(title: string, message: string, onConfirm: () => void): void {
+  Alert.alert(title, message, [
+    { text: tr.portfolio.cancel, style: 'cancel' },
+    { text: tr.portfolio.confirmContinue, onPress: onConfirm },
+  ]);
 }
 
 function statusLabel(status: PropertyStatus): string {
@@ -42,9 +59,18 @@ function statusLabel(status: PropertyStatus): string {
   return tr.portfolio.vacant;
 }
 
+function remainingMinor(status: PropertyRentStatus): number {
+  return Math.max(0, status.amountMinor - (status.paidAmountMinor ?? 0));
+}
+
+function rentStatusLabel(status: PropertyRentStatus): string {
+  return rentBadgeLabel(rentBadgeKind(status, todayInTimeZone('Europe/Istanbul')));
+}
+
 export function PropertyDetailSheet(props: {
   propertyId: string | null;
   onClose: () => void;
+  onOpenContract?: (contractId: string) => void;
 }): React.JSX.Element {
   const colors = useColors();
   const [property, setProperty] = useState<(PropertySummary & { addressLine: string }) | null>(null);
@@ -52,10 +78,13 @@ export function PropertyDetailSheet(props: {
   const [rentStatus, setRentStatus] = useState<PropertyRentStatus | null>(null);
   const [rent, setRent] = useState('');
   const [dues, setDues] = useState('');
+  const [deposit, setDeposit] = useState('');
   const [paymentDay, setPaymentDay] = useState('1');
   const [noteText, setNoteText] = useState('');
   const [newTenantName, setNewTenantName] = useState('');
   const [newTenantPhone, setNewTenantPhone] = useState('');
+  const [collectAmount, setCollectAmount] = useState('');
+  const [contractId, setContractId] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   async function reload(): Promise<void> {
@@ -72,7 +101,18 @@ export function PropertyDetailSheet(props: {
       setRentStatus(status);
       setRent(majorFromMinor(row.monthlyRentMinor));
       setDues(majorFromMinor(row.duesMinor));
+      setDeposit(majorFromMinor(row.depositMinor));
       setPaymentDay(String(row.paymentDay));
+      setCollectAmount(majorFromMinor(remainingMinor(status)));
+      const units = await listUnits(props.propertyId);
+      const unit = units[0];
+      if (unit) {
+        const contracts = await listContractsForUnit(unit.id);
+        const active = contracts.find((item) => item.lifecycleStatus === 'active') ?? contracts[0];
+        setContractId(active?.id ?? null);
+      } else {
+        setContractId(null);
+      }
     } catch (err) {
       setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError);
     }
@@ -84,12 +124,25 @@ export function PropertyDetailSheet(props: {
 
   async function saveFinance(): Promise<void> {
     if (!property) return;
+    setErrorText(null);
+    const rentMinor = parseRequiredRent(rent);
+    if (rentMinor === null) {
+      setErrorText(tr.portfolio.rentRequired);
+      return;
+    }
+    const duesMinor = parseOptionalAmount(dues);
+    const depositMinor = parseOptionalAmount(deposit);
+    if (duesMinor === null || depositMinor === null) {
+      setErrorText(tr.portfolio.invalidAmount);
+      return;
+    }
     const day = Number.parseInt(paymentDay, 10);
     await updateProperty(
       property.id,
       {
-        monthlyRentMinor: parseMajor(rent),
-        duesMinor: parseMajor(dues),
+        monthlyRentMinor: rentMinor,
+        duesMinor,
+        depositMinor,
         paymentDay: Number.isFinite(day) ? day : property.paymentDay,
       },
       property.version,
@@ -101,6 +154,109 @@ export function PropertyDetailSheet(props: {
     if (!property) return;
     await updateProperty(property.id, { status }, property.version);
     await reload();
+  }
+
+  function requestStatusChange(status: PropertyStatus): void {
+    if (!property || status === property.status) return;
+    setErrorText(null);
+    if (status === 'rented' && !property.tenantId) {
+      setErrorText(tr.portfolio.rentedNeedsTenant);
+      return;
+    }
+    if ((status === 'vacant' || status === 'renovation') && property.tenantId) {
+      confirmAction(tr.portfolio.status, tr.portfolio.vacateTenantConfirm, () => {
+        void saveStatus(status).catch((err: unknown) =>
+          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+        );
+      });
+      return;
+    }
+    void saveStatus(status).catch((err: unknown) =>
+      setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+    );
+  }
+
+  function assignTenant(tenantId: string): void {
+    if (!property) return;
+    void assignTenantToProperty(property.id, tenantId)
+      .then(() => reload())
+      .catch((err: unknown) =>
+        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+      );
+  }
+
+  function requestAssignTenant(tenant: TenantSummary): void {
+    if (!property || property.tenantId === tenant.id) return;
+    const moving = Boolean(tenant.propertyId && tenant.propertyId !== property.id);
+    const occupied = Boolean(property.tenantId);
+    if (moving || occupied) {
+      const message =
+        moving && occupied
+          ? tr.portfolio.assignReplaceAndMoveConfirm
+          : occupied
+            ? tr.portfolio.assignOccupiedConfirm
+            : tr.portfolio.assignMovingConfirm;
+      confirmAction(tr.portfolio.assignTenant, message, () => assignTenant(tenant.id));
+      return;
+    }
+    assignTenant(tenant.id);
+  }
+
+  function createAndAssignTenant(): void {
+    if (!property || !newTenantName.trim()) return;
+    const run = (): void => {
+      void createTenant({
+        fullName: newTenantName.trim(),
+        ...(newTenantPhone.trim() ? { phone: newTenantPhone.trim() } : {}),
+        propertyId: property.id,
+      })
+        .then(() => {
+          setNewTenantName('');
+          setNewTenantPhone('');
+          return reload();
+        })
+        .catch((err: unknown) =>
+          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+        );
+    };
+    if (property.tenantId) {
+      confirmAction(tr.portfolio.assignTenant, tr.portfolio.assignOccupiedConfirm, run);
+      return;
+    }
+    run();
+  }
+
+  function requestCollect(): void {
+    if (!rentStatus?.periodId) return;
+    const parsed = parseMajorAmountToMinor(collectAmount);
+    if (parsed === null || parsed <= 0) {
+      setErrorText(tr.portfolio.collectInvalidAmount);
+      return;
+    }
+    confirmAction(tr.dashboard.collectPayment, tr.portfolio.collectConfirm, () => {
+      void markRentPeriodPaid(rentStatus.periodId as string, rentStatus.version, parsed)
+        .then(() => reload())
+        .catch((err: unknown) =>
+          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+        );
+    });
+  }
+
+  function requestRevert(): void {
+    if (!rentStatus?.periodId) return;
+    confirmAction(tr.portfolio.revertPending, tr.portfolio.revertConfirm, () => {
+      void revertRentPeriodPayment(rentStatus.periodId as string, rentStatus.version)
+        .then(() => reload())
+        .catch((err: unknown) =>
+          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+        );
+    });
+  }
+
+  function openContract(): void {
+    if (!contractId || !props.onOpenContract) return;
+    props.onClose();
+    props.onOpenContract(contractId);
   }
 
   const inputStyle = {
@@ -116,7 +272,9 @@ export function PropertyDetailSheet(props: {
       onClose={props.onClose}
     >
       {errorText ? (
-        <Text style={[typography.caption, { color: colors.statusDangerFg }]}>{errorText}</Text>
+        <View style={[styles.errorBanner, { backgroundColor: colors.statusDangerBg }]}>
+          <Text style={[typography.label, { color: colors.statusDangerFg }]}>{errorText}</Text>
+        </View>
       ) : null}
       {property ? (
         <>
@@ -128,6 +286,11 @@ export function PropertyDetailSheet(props: {
             {formatMoneyTr(property.monthlyRentMinor, 'TRY')} · {tr.portfolio.deposit}{' '}
             {formatMoneyTr(property.depositMinor, 'TRY')}
           </Text>
+          {property.notes ? (
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              {tr.portfolio.notes}: {property.notes}
+            </Text>
+          ) : null}
 
           <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.portfolio.status}</Text>
           <View style={styles.chips}>
@@ -137,11 +300,7 @@ export function PropertyDetailSheet(props: {
                 <Pressable
                   key={status}
                   accessibilityRole="button"
-                  onPress={() =>
-                    void saveStatus(status).catch((err: unknown) =>
-                      setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-                    )
-                  }
+                  onPress={() => requestStatusChange(status)}
                   style={[
                     styles.chip,
                     {
@@ -182,6 +341,15 @@ export function PropertyDetailSheet(props: {
             style={[styles.input, inputStyle]}
           />
           <TextInput
+            accessibilityLabel={tr.portfolio.deposit}
+            value={deposit}
+            onChangeText={setDeposit}
+            keyboardType="decimal-pad"
+            placeholder={tr.portfolio.deposit}
+            placeholderTextColor={colors.textMuted}
+            style={[styles.input, inputStyle]}
+          />
+          <TextInput
             accessibilityLabel={tr.portfolio.paymentDay}
             value={paymentDay}
             onChangeText={setPaymentDay}
@@ -191,6 +359,14 @@ export function PropertyDetailSheet(props: {
             placeholderTextColor={colors.textMuted}
             style={[styles.input, inputStyle]}
           />
+          <Text style={[typography.caption, { color: colors.textMuted }]}>
+            {tr.portfolio.paymentDayHint}
+          </Text>
+          {isPaymentDayOutOfRange(paymentDay) ? (
+            <Text style={[typography.caption, { color: colors.statusWarningFg }]}>
+              {tr.portfolio.paymentDayOutOfRange}
+            </Text>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             onPress={() =>
@@ -205,45 +381,98 @@ export function PropertyDetailSheet(props: {
 
           <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.portfolio.rentStatus}</Text>
           {rentStatus && rentStatus.paymentStatus !== 'none' ? (
-            <View style={styles.row}>
-              <Text style={[typography.body, styles.flex, { color: colors.textSecondary }]}>
-                {rentStatus.dueDate} · {formatMoneyTr(rentStatus.amountMinor, 'TRY')}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() =>
-                  void setPropertyRentPaid(property.id, rentStatus.paymentStatus !== 'paid')
-                    .then(() => reload())
-                    .catch((err: unknown) =>
-                      setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-                    )
-                }
-                style={[
-                  styles.smallBtn,
-                  {
-                    backgroundColor:
-                      rentStatus.paymentStatus === 'paid' ? colors.statusSuccessBg : colors.statusWarningBg,
-                  },
-                ]}
-              >
-                <Text
+            <>
+              <View style={styles.row}>
+                <Text style={[typography.body, styles.flex, { color: colors.textSecondary }]}>
+                  {formatDateTr(rentStatus.dueDate)} · {formatMoneyTr(rentStatus.amountMinor, 'TRY')}
+                  {rentStatus.paymentStatus === 'partial'
+                    ? ` · ${tr.portfolio.remaining} ${formatMoneyTr(remainingMinor(rentStatus), 'TRY')}`
+                    : ''}
+                </Text>
+                <View
                   style={[
-                    typography.caption,
+                    styles.smallBtn,
                     {
-                      color:
-                        rentStatus.paymentStatus === 'paid'
-                          ? colors.statusSuccessFg
-                          : colors.statusWarningFg,
+                      backgroundColor:
+                        rentBadgeKind(rentStatus) === 'paid'
+                          ? colors.statusSuccessBg
+                          : rentBadgeKind(rentStatus) === 'partial'
+                            ? colors.statusInfoBg
+                            : rentBadgeKind(rentStatus) === 'overdue'
+                              ? colors.statusDangerBg
+                              : colors.statusWarningBg,
                     },
                   ]}
                 >
-                  {rentStatus.paymentStatus === 'paid' ? tr.portfolio.paid : tr.portfolio.pending}
-                </Text>
-              </Pressable>
-            </View>
+                  <Text
+                    style={[
+                      typography.caption,
+                      {
+                        color:
+                          rentBadgeKind(rentStatus) === 'paid'
+                            ? colors.statusSuccessFg
+                            : rentBadgeKind(rentStatus) === 'partial'
+                              ? colors.statusInfoFg
+                              : rentBadgeKind(rentStatus) === 'overdue'
+                                ? colors.statusDangerFg
+                                : colors.statusWarningFg,
+                      },
+                    ]}
+                  >
+                    {rentStatusLabel(rentStatus)}
+                  </Text>
+                </View>
+              </View>
+              {rentStatus.paymentStatus === 'pending' || rentStatus.paymentStatus === 'partial' ? (
+                <>
+                  <TextInput
+                    accessibilityLabel={tr.portfolio.collectAmount}
+                    value={collectAmount}
+                    onChangeText={setCollectAmount}
+                    keyboardType="decimal-pad"
+                    placeholder={tr.portfolio.collectAmount}
+                    placeholderTextColor={colors.textMuted}
+                    style={[styles.input, inputStyle]}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => requestCollect()}
+                    style={[styles.saveBtn, { backgroundColor: colors.accentPrimary }]}
+                  >
+                    <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+                      {tr.dashboard.collectPayment}
+                    </Text>
+                  </Pressable>
+                </>
+              ) : null}
+              {rentStatus.paymentStatus === 'paid' || rentStatus.paymentStatus === 'partial' ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => requestRevert()}
+                  style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
+                >
+                  <Text style={[typography.label, { color: colors.accentPrimary }]}>
+                    {tr.portfolio.revertPending}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </>
           ) : (
             <Text style={[typography.caption, { color: colors.textMuted }]}>{tr.portfolio.noActiveRent}</Text>
           )}
+
+          {contractId && props.onOpenContract ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tr.portfolio.contractHistory}
+              onPress={() => openContract()}
+              style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
+            >
+              <Text style={[typography.label, { color: colors.accentPrimary }]}>
+                {tr.portfolio.contractHistory}
+              </Text>
+            </Pressable>
+          ) : null}
 
           <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.portfolio.assignTenant}</Text>
           {property.tenantId ? (
@@ -269,13 +498,7 @@ export function PropertyDetailSheet(props: {
               <Pressable
                 key={tenant.id}
                 accessibilityRole="button"
-                onPress={() =>
-                  void assignTenantToProperty(property.id, tenant.id)
-                    .then(() => reload())
-                    .catch((err: unknown) =>
-                      setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-                    )
-                }
+                onPress={() => requestAssignTenant(tenant)}
                 style={[
                   styles.pick,
                   { backgroundColor: selected ? colors.accentSoft : colors.bgSubtle },
@@ -313,22 +536,7 @@ export function PropertyDetailSheet(props: {
           />
           <Pressable
             accessibilityRole="button"
-            onPress={() => {
-              if (!newTenantName.trim()) return;
-              void createTenant({
-                fullName: newTenantName.trim(),
-                ...(newTenantPhone.trim() ? { phone: newTenantPhone.trim() } : {}),
-                propertyId: property.id,
-              })
-                .then(() => {
-                  setNewTenantName('');
-                  setNewTenantPhone('');
-                  return reload();
-                })
-                .catch((err: unknown) =>
-                  setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-                );
-            }}
+            onPress={() => createAndAssignTenant()}
             style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
           >
             <Text style={[typography.label, { color: colors.accentPrimary }]}>
@@ -374,6 +582,7 @@ export function PropertyDetailSheet(props: {
                       setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
                     )
                 }
+                hitSlop={8}
                 style={styles.iconBtn}
               >
                 <Ionicons name="trash-outline" size={16} color={colors.statusDangerFg} />
@@ -412,6 +621,11 @@ export function PropertyDetailSheet(props: {
 }
 
 const styles = StyleSheet.create({
+  errorBanner: {
+    borderRadius: radius.sm,
+    paddingHorizontal: space[3],
+    paddingVertical: space[2],
+  },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space[2] },
   chip: {
     borderRadius: radius.pill,
@@ -443,7 +657,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: space[2] },
   flex: { flex: 1 },
   smallBtn: {
-    minHeight: 36,
+    minHeight: touchTarget.minHeight,
+    minWidth: touchTarget.minHeight,
     borderRadius: radius.md,
     paddingHorizontal: space[3],
     alignItems: 'center',
@@ -463,8 +678,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   iconBtn: {
-    width: 36,
-    height: 36,
+    width: touchTarget.minHeight,
+    height: touchTarget.minHeight,
     alignItems: 'center',
     justifyContent: 'center',
   },
