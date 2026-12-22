@@ -1,15 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatMoneyTr, parseMajorAmountToMinor, todayInTimeZone } from '@kiracim/shared';
 import { FormSheet } from './FormSheet';
 import { tr } from '../locales/tr';
+import { confirmAction } from '../utils/confirm-action';
 import { formatDateTr, isPaymentDayOutOfRange } from '../utils/format-date';
 import { rentBadgeKind, rentBadgeLabel } from '../utils/rent-status';
 import {
   addMaintenanceNote,
   ApiClientError,
+  archiveProperty,
   assignTenantToProperty,
   createTenant,
   deleteMaintenanceNote,
@@ -44,13 +46,6 @@ function parseRequiredRent(value: string): number | null {
 function parseOptionalAmount(value: string): number | null {
   if (!value.trim()) return 0;
   return parseMajorAmountToMinor(value);
-}
-
-function confirmAction(title: string, message: string, onConfirm: () => void): void {
-  Alert.alert(title, message, [
-    { text: tr.portfolio.cancel, style: 'cancel' },
-    { text: tr.portfolio.confirmContinue, onPress: onConfirm },
-  ]);
 }
 
 function statusLabel(status: PropertyStatus): string {
@@ -257,6 +252,22 @@ export function PropertyDetailSheet(props: {
     if (!contractId || !props.onOpenContract) return;
     props.onClose();
     props.onOpenContract(contractId);
+  }
+
+  function confirmRemoveProperty(): void {
+    if (!property) return;
+    confirmAction(
+      tr.portfolio.archive,
+      tr.portfolio.archivePropertyConfirm,
+      () => {
+        void archiveProperty(property.id, property.version)
+          .then(() => props.onClose())
+          .catch((err: unknown) =>
+            setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+          );
+      },
+      tr.portfolio.archive,
+    );
   }
 
   const inputStyle = {
@@ -614,6 +625,14 @@ export function PropertyDetailSheet(props: {
           >
             <Text style={[typography.label, { color: colors.accentPrimary }]}>{tr.portfolio.addNote}</Text>
           </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={tr.portfolio.archive}
+            onPress={() => confirmRemoveProperty()}
+            style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
+          >
+            <Text style={[typography.label, { color: colors.statusDangerFg }]}>{tr.portfolio.archive}</Text>
+          </Pressable>
         </>
       ) : null}
     </FormSheet>
@@ -657,10 +676,9 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: space[2] },
   flex: { flex: 1 },
   smallBtn: {
-    minHeight: touchTarget.minHeight,
-    minWidth: touchTarget.minHeight,
-    borderRadius: radius.md,
-    paddingHorizontal: space[3],
+    borderRadius: radius.pill,
+    paddingHorizontal: space[2],
+    paddingVertical: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },

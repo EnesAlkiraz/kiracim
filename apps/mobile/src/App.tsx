@@ -8,7 +8,7 @@ export function App(): React.JSX.Element {
   return (
     <SafeAreaProvider>
       <RootErrorBoundary>
-        <StatusBar style="auto" />
+        <StatusBar style="dark" />
         <AuthScreen />
       </RootErrorBoundary>
     </SafeAreaProvider>

@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatMoneyTr } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
 import { tr } from '../locales/tr';
@@ -16,8 +16,9 @@ import {
   type RentPeriodSummary,
 } from '../services/api-client';
 import { rememberContractSummary } from '../services/offline-cache';
+import { confirmAction } from '../utils/confirm-action';
 import { useColors } from '../theme/useColors';
-import { radius, space, touchTarget, typography } from '../theme/tokens';
+import { radius, shadow, space, touchTarget, typography } from '../theme/tokens';
 
 function lifecycleLabel(status: LeaseContractDetail['lifecycleStatus']): string {
   if (status === 'active') return tr.contractDetail.statusActive;
@@ -79,7 +80,11 @@ export function ContractDetailScreen(props: {
 
   return (
     <ScrollView
-      style={[styles.card, { backgroundColor: colors.bgSurface }]}
+      style={[
+        styles.card,
+        shadow.card,
+        { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+      ]}
       contentContainerStyle={styles.content}
     >
       <View style={styles.row}>
@@ -178,15 +183,14 @@ export function ContractDetailScreen(props: {
             accessibilityRole="button"
             accessibilityLabel={tr.portfolio.archive}
             onPress={() =>
-              Alert.alert(tr.portfolio.archive, tr.portfolio.archiveContractConfirm, [
-                { text: tr.portfolio.cancel, style: 'cancel' },
-                {
-                  text: tr.portfolio.archive,
-                  style: 'destructive',
-                  onPress: () =>
-                    void archiveLeaseContract(detail.id, detail.version).then(() => props.onClose()),
+              confirmAction(
+                tr.portfolio.archive,
+                tr.portfolio.archiveContractConfirm,
+                () => {
+                  void archiveLeaseContract(detail.id, detail.version).then(() => props.onClose());
                 },
-              ])
+                tr.portfolio.archive,
+              )
             }
           >
             <Text style={[typography.label, { color: colors.statusDangerFg }]}>
@@ -203,6 +207,7 @@ const styles = StyleSheet.create({
   card: {
     flex: 1,
     borderRadius: radius.lg,
+    borderWidth: 1,
   },
   content: {
     padding: space[4],

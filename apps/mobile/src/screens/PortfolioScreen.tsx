@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatMoneyTr, parseMajorAmountToMinor, todayInTimeZone } from '@kiracim/shared';
 import { EmptyState } from '../components/EmptyState';
 import { FormSheet } from '../components/FormSheet';
@@ -31,7 +31,8 @@ import {
   type TenantSummary,
 } from '../services/api-client';
 import { useColors } from '../theme/useColors';
-import { layout, radius, space, touchTarget, typography } from '../theme/tokens';
+import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
+import { confirmAction } from '../utils/confirm-action';
 import { formatDateTr, isPaymentDayOutOfRange } from '../utils/format-date';
 import { rentBadgeKind, rentBadgeLabel, type RentBadgeKind } from '../utils/rent-status';
 
@@ -46,13 +47,6 @@ function parseRequiredRent(value: string): number | null {
 function parseOptionalAmount(value: string): number | null {
   if (!value.trim()) return 0;
   return parseMajorAmountToMinor(value);
-}
-
-function confirmAction(title: string, message: string, onConfirm: () => void): void {
-  Alert.alert(title, message, [
-    { text: tr.portfolio.cancel, style: 'cancel' },
-    { text: tr.portfolio.confirmContinue, onPress: onConfirm },
-  ]);
 }
 
 function kindLabel(kind: PropertyKind): string {
@@ -411,40 +405,36 @@ export function PortfolioScreen(props: {
 
   function confirmRemoveTenantFromProperty(item: TenantSummary): void {
     if (!item.propertyId) return;
-    Alert.alert(tr.portfolio.removeFromProperty, tr.portfolio.removeFromPropertyConfirm, [
-      { text: tr.portfolio.cancel, style: 'cancel' },
-      {
-        text: tr.portfolio.removeFromProperty,
-        style: 'destructive',
-        onPress: () => {
-          void unassignTenantFromProperty(item.propertyId as string)
-            .then(async () => {
-              setDetailTenant(null);
-              await reload();
-            })
-            .catch((err: unknown) =>
-              setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-            );
-        },
+    confirmAction(
+      tr.portfolio.removeFromProperty,
+      tr.portfolio.removeFromPropertyConfirm,
+      () => {
+        void unassignTenantFromProperty(item.propertyId as string)
+          .then(async () => {
+            setDetailTenant(null);
+            await reload();
+          })
+          .catch((err: unknown) =>
+            setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+          );
       },
-    ]);
+      tr.portfolio.removeFromProperty,
+    );
   }
 
   function confirmArchiveProperty(item: PropertySummary): void {
-    Alert.alert(tr.portfolio.archive, tr.portfolio.archivePropertyConfirm, [
-      { text: tr.portfolio.cancel, style: 'cancel' },
-      {
-        text: tr.portfolio.archive,
-        style: 'destructive',
-        onPress: () => {
-          void archiveProperty(item.id, item.version)
-            .then(() => reload())
-            .catch((err: unknown) =>
-              setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-            );
-        },
+    confirmAction(
+      tr.portfolio.archive,
+      tr.portfolio.archivePropertyConfirm,
+      () => {
+        void archiveProperty(item.id, item.version)
+          .then(() => reload())
+          .catch((err: unknown) =>
+            setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+          );
       },
-    ]);
+      tr.portfolio.archive,
+    );
   }
 
   async function openContractForProperty(propertyId: string): Promise<void> {
@@ -460,23 +450,21 @@ export function PortfolioScreen(props: {
   }
 
   function confirmArchiveTenant(item: TenantSummary): void {
-    Alert.alert(tr.portfolio.archive, tr.portfolio.archiveTenantConfirm, [
-      { text: tr.portfolio.cancel, style: 'cancel' },
-      {
-        text: tr.portfolio.archive,
-        style: 'destructive',
-        onPress: () => {
-          void archiveTenant(item.id, item.version)
-            .then(() => {
-              setDetailTenant(null);
-              return reload();
-            })
-            .catch((err: unknown) =>
-              setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-            );
-        },
+    confirmAction(
+      tr.portfolio.archive,
+      tr.portfolio.archiveTenantConfirm,
+      () => {
+        void archiveTenant(item.id, item.version)
+          .then(() => {
+            setDetailTenant(null);
+            return reload();
+          })
+          .catch((err: unknown) =>
+            setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+          );
       },
-    ]);
+      tr.portfolio.archive,
+    );
   }
 
   const inputStyle = {
@@ -562,7 +550,14 @@ export function PortfolioScreen(props: {
                 : 'none';
               const rentTone = rentKind !== 'none' ? rentBadgeTone(rentKind, colors) : null;
               return (
-                <View key={item.id} style={[styles.card, { backgroundColor: colors.bgSurface }]}>
+                <View
+                  key={item.id}
+                  style={[
+                    styles.card,
+                    styles.cardChrome,
+                    { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+                  ]}
+                >
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => setDetailPropertyId(item.id)}
@@ -580,7 +575,7 @@ export function PortfolioScreen(props: {
                               ? colors.statusSuccessBg
                               : renovation
                                 ? colors.statusInfoBg
-                                : colors.statusWarningBg,
+                                : colors.statusVacantBg,
                           },
                         ]}
                       >
@@ -592,7 +587,7 @@ export function PortfolioScreen(props: {
                                 ? colors.statusSuccessFg
                                 : renovation
                                   ? colors.statusInfoFg
-                                  : colors.statusWarningFg,
+                                  : colors.statusVacantFg,
                             },
                           ]}
                         >
@@ -617,24 +612,25 @@ export function PortfolioScreen(props: {
                       ) : null}
                     </View>
                   </Pressable>
-                  <View style={styles.iconRow}>
+                  <View style={[styles.actionRow, { borderTopColor: colors.borderDefault }]}>
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={tr.local.edit}
                       onPress={() => void beginEditProperty(item)}
-                      hitSlop={8}
-                      style={styles.iconBtn}
+                      style={[styles.actionBtn, { backgroundColor: colors.accentSoft }]}
                     >
-                      <Ionicons name="pencil-outline" size={18} color={colors.accentPrimary} />
+                      <Ionicons name="pencil-outline" size={16} color={colors.accentPrimary} />
+                      <Text style={[typography.caption, { color: colors.accentPrimary }]}>
+                        {tr.local.edit}
+                      </Text>
                     </Pressable>
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={tr.portfolio.archive}
                       onPress={() => confirmArchiveProperty(item)}
-                      hitSlop={8}
-                      style={styles.archiveBtn}
+                      style={[styles.actionBtn, { backgroundColor: colors.statusDangerBg }]}
                     >
-                      <Ionicons name="trash-outline" size={18} color={colors.statusDangerFg} />
+                      <Ionicons name="trash-outline" size={16} color={colors.statusDangerFg} />
                       <Text style={[typography.caption, { color: colors.statusDangerFg }]}>
                         {tr.portfolio.archive}
                       </Text>
@@ -648,7 +644,14 @@ export function PortfolioScreen(props: {
           <>
             {tenants.length === 0 ? <EmptyState message={tr.portfolio.emptyTenants} /> : null}
             {tenants.map((item) => (
-              <View key={item.id} style={[styles.card, { backgroundColor: colors.bgSurface }]}>
+              <View
+                key={item.id}
+                style={[
+                  styles.card,
+                  styles.cardChrome,
+                  { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+                ]}
+              >
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => setDetailTenant(item)}
@@ -667,24 +670,25 @@ export function PortfolioScreen(props: {
                       : ''}
                   </Text>
                 </Pressable>
-                <View style={styles.iconRow}>
+                <View style={[styles.actionRow, { borderTopColor: colors.borderDefault }]}>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={tr.local.edit}
                     onPress={() => beginEditTenant(item)}
-                    hitSlop={8}
-                    style={styles.iconBtn}
+                    style={[styles.actionBtn, { backgroundColor: colors.accentSoft }]}
                   >
-                    <Ionicons name="pencil-outline" size={18} color={colors.accentPrimary} />
+                    <Ionicons name="pencil-outline" size={16} color={colors.accentPrimary} />
+                    <Text style={[typography.caption, { color: colors.accentPrimary }]}>
+                      {tr.local.edit}
+                    </Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={tr.portfolio.archive}
                     onPress={() => confirmArchiveTenant(item)}
-                    hitSlop={8}
-                    style={styles.archiveBtn}
+                    style={[styles.actionBtn, { backgroundColor: colors.statusDangerBg }]}
                   >
-                    <Ionicons name="trash-outline" size={18} color={colors.statusDangerFg} />
+                    <Ionicons name="trash-outline" size={16} color={colors.statusDangerFg} />
                     <Text style={[typography.caption, { color: colors.statusDangerFg }]}>
                       {tr.portfolio.archive}
                     </Text>
@@ -700,9 +704,9 @@ export function PortfolioScreen(props: {
         accessibilityRole="button"
         accessibilityLabel={tab === 'properties' ? tr.portfolio.addProperty : tr.portfolio.addTenant}
         onPress={() => (tab === 'properties' ? openCreateProperty() : openCreateTenant())}
-        style={[styles.fab, { backgroundColor: colors.accentPrimary }]}
+        style={[styles.fab, shadow.card, { backgroundColor: colors.accentPrimary }]}
       >
-        <Ionicons name="add" size={28} color={colors.accentOnPrimary} />
+        <Ionicons name="add" size={24} color={colors.accentOnPrimary} />
       </Pressable>
 
       <PropertyDetailSheet
@@ -1081,7 +1085,7 @@ const styles = StyleSheet.create({
   content: {
     padding: space[4],
     gap: space[3],
-    paddingBottom: 120,
+    paddingBottom: layout.scrollBottomPad + layout.fabSize,
   },
   segment: {
     flexDirection: 'row',
@@ -1112,8 +1116,12 @@ const styles = StyleSheet.create({
   },
   card: {
     borderRadius: radius.lg,
-    padding: space[3],
-    gap: space[2],
+    padding: space[4],
+    gap: space[3],
+  },
+  cardChrome: {
+    borderWidth: 1,
+    ...shadow.card,
   },
   cardMain: {
     gap: space[1],
@@ -1134,28 +1142,23 @@ const styles = StyleSheet.create({
     gap: space[2],
   },
   rentBadge: {
-    minHeight: touchTarget.minHeight,
-    minWidth: touchTarget.minHeight,
     borderRadius: radius.pill,
-    paddingHorizontal: space[3],
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: space[1],
-  },
-  iconBtn: {
-    width: touchTarget.minHeight,
-    height: touchTarget.minHeight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  archiveBtn: {
-    minHeight: touchTarget.minHeight,
-    minWidth: touchTarget.minHeight,
     paddingHorizontal: space[2],
+    paddingVertical: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space[2],
+    borderTopWidth: 1,
+    paddingTop: space[3],
+  },
+  actionBtn: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1164,13 +1167,12 @@ const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
     right: space[4],
-    bottom: space[4],
+    bottom: space[5],
     width: layout.fabSize,
     height: layout.fabSize,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 4,
   },
   input: {
     minHeight: touchTarget.minHeight,

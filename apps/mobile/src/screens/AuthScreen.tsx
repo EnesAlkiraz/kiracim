@@ -4,10 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppHeader } from '../components/AppHeader';
-import { AppLockOverlay } from '../components/AppLockOverlay';
 import { BottomTabBar, type AppSection } from '../components/BottomTabBar';
 import { tr } from '../locales/tr';
-import { loadAppLockSettings } from '../services/app-lock';
 import { parseDeepLink } from '../services/deep-linking';
 import { AccountScreen } from './AccountScreen';
 import { ContractDetailScreen } from './ContractDetailScreen';
@@ -36,10 +34,6 @@ export function AuthScreen(): React.JSX.Element {
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [section, setSection] = useState<AppSection>('dashboard');
   const [openContractId, setOpenContractId] = useState<string | null>(null);
-  const [lockEnabled, setLockEnabled] = useState(false);
-  const [lockPin, setLockPin] = useState('');
-  const [lockMinutes, setLockMinutes] = useState('5');
-  const [lockBiometric, setLockBiometric] = useState(false);
   const [profileName, setProfileName] = useState('');
   const [profileEmail, setProfileEmail] = useState('');
   const [pendingAddProperty, setPendingAddProperty] = useState(false);
@@ -80,12 +74,6 @@ export function AuthScreen(): React.JSX.Element {
   }, []);
 
   useEffect(() => {
-    void loadAppLockSettings().then((settings) => {
-      setLockEnabled(settings.enabled);
-      setLockPin(settings.pin ?? '');
-      setLockMinutes(String(settings.lockAfterMinutes));
-      setLockBiometric(settings.useBiometric);
-    });
     void Linking.getInitialURL().then(handleDeepLink);
     const sub = Linking.addEventListener('url', (event) => handleDeepLink(event.url));
     return () => sub.remove();
@@ -98,108 +86,98 @@ export function AuthScreen(): React.JSX.Element {
           <Text style={[typography.body, { color: colors.textSecondary }]}>{tr.local.loadingData}</Text>
         </View>
       ) : (
-        <AppLockOverlay active>
-          <View style={styles.shell}>
-            <AppHeader title={SECTION_TITLES[section]} />
-            <View style={styles.body}>
-              {section === 'dashboard' ? (
-                <DashboardScreen
-                  refreshKey={dashboardKey}
-                  onAddProperty={() => {
-                    setPendingAddProperty(true);
-                    setSection('portfolio');
-                  }}
-                  onOpenProperty={(propertyId) => {
-                    setPendingPropertyId(propertyId);
-                    setSection('portfolio');
-                  }}
-                />
-              ) : null}
-              {section === 'search' ? (
-                <SearchScreen
-                  refreshKey={dashboardKey}
-                  onOpenContract={openContract}
-                  onOpenProperty={(propertyId) => {
-                    setPendingPropertyId(propertyId);
-                    setSection('portfolio');
-                  }}
-                  onOpenTenant={(tenantId) => {
-                    setPendingTenantId(tenantId);
-                    setSection('portfolio');
-                  }}
-                />
-              ) : null}
-              {section === 'reports' ? (
-                <ReportsScreen
-                  refreshKey={dashboardKey}
-                  onOpenProperty={(propertyId) => {
-                    setPendingPropertyId(propertyId);
-                    setSection('portfolio');
-                  }}
-                />
-              ) : null}
-              {section === 'portfolio' ? (
-                <PortfolioScreen
-                  onOpenContract={openContract}
-                  refreshKey={dashboardKey}
-                  openAddProperty={pendingAddProperty}
-                  onAddPropertyConsumed={() => setPendingAddProperty(false)}
-                  openPropertyId={pendingPropertyId}
-                  openTenantId={pendingTenantId}
-                  onOpenConsumed={() => {
-                    setPendingPropertyId(null);
-                    setPendingTenantId(null);
-                  }}
-                />
-              ) : null}
-              {section === 'account' ? (
-                <AccountScreen
-                  profile={profile}
-                  profileName={profileName}
-                  profileEmail={profileEmail}
-                  onProfileName={setProfileName}
-                  onProfileEmail={setProfileEmail}
-                  onProfileSaved={(next) => {
-                    setProfile(next);
-                    setProfileName(next.fullName);
-                    setProfileEmail(next.email);
-                  }}
-                  lockEnabled={lockEnabled}
-                  lockPin={lockPin}
-                  lockMinutes={lockMinutes}
-                  lockBiometric={lockBiometric}
-                  onLockEnabled={setLockEnabled}
-                  onLockPin={setLockPin}
-                  onLockMinutes={setLockMinutes}
-                  onLockBiometric={setLockBiometric}
-                  onDataReset={async () => {
-                    await loadLocalShell();
+        <View style={styles.shell}>
+          <AppHeader title={SECTION_TITLES[section]} />
+          <View style={styles.body}>
+            {section === 'dashboard' ? (
+              <DashboardScreen
+                refreshKey={dashboardKey}
+                onAddProperty={() => {
+                  setPendingAddProperty(true);
+                  setSection('portfolio');
+                }}
+                onOpenProperty={(propertyId) => {
+                  setPendingPropertyId(propertyId);
+                  setSection('portfolio');
+                }}
+              />
+            ) : null}
+            {section === 'search' ? (
+              <SearchScreen
+                refreshKey={dashboardKey}
+                onOpenContract={openContract}
+                onOpenProperty={(propertyId) => {
+                  setPendingPropertyId(propertyId);
+                  setSection('portfolio');
+                }}
+                onOpenTenant={(tenantId) => {
+                  setPendingTenantId(tenantId);
+                  setSection('portfolio');
+                }}
+              />
+            ) : null}
+            {section === 'reports' ? (
+              <ReportsScreen
+                refreshKey={dashboardKey}
+                onOpenProperty={(propertyId) => {
+                  setPendingPropertyId(propertyId);
+                  setSection('portfolio');
+                }}
+              />
+            ) : null}
+            {section === 'portfolio' ? (
+              <PortfolioScreen
+                onOpenContract={openContract}
+                refreshKey={dashboardKey}
+                openAddProperty={pendingAddProperty}
+                onAddPropertyConsumed={() => setPendingAddProperty(false)}
+                openPropertyId={pendingPropertyId}
+                openTenantId={pendingTenantId}
+                onOpenConsumed={() => {
+                  setPendingPropertyId(null);
+                  setPendingTenantId(null);
+                }}
+              />
+            ) : null}
+            {section === 'account' ? (
+              <AccountScreen
+                profile={profile}
+                profileName={profileName}
+                profileEmail={profileEmail}
+                onProfileName={setProfileName}
+                onProfileEmail={setProfileEmail}
+                onProfileSaved={(next) => {
+                  setProfile(next);
+                  setProfileName(next.fullName);
+                  setProfileEmail(next.email);
+                }}
+                onDataReset={async () => {
+                  await loadLocalShell();
+                  setDashboardKey((value) => value + 1);
+                }}
+              />
+            ) : null}
+            {openContractId ? (
+              <View style={[styles.contractOverlay, { backgroundColor: colors.bgCanvas }]}>
+                <ContractDetailScreen
+                  contractId={openContractId}
+                  onClose={() => {
+                    setOpenContractId(null);
                     setDashboardKey((value) => value + 1);
                   }}
                 />
-              ) : null}
-              {openContractId ? (
-                <View style={[styles.contractOverlay, { backgroundColor: colors.bgCanvas }]}>
-                  <ContractDetailScreen
-                    contractId={openContractId}
-                    onClose={() => {
-                      setOpenContractId(null);
-                      setDashboardKey((value) => value + 1);
-                    }}
-                  />
-                </View>
-              ) : null}
-            </View>
-            <BottomTabBar
-              section={section}
-              onChange={(next) => {
-                setOpenContractId(null);
-                setSection(next);
-                if (next === 'dashboard') setDashboardKey((value) => value + 1);
-              }}
-            />
+              </View>
+            ) : null}
           </View>
-        </AppLockOverlay>
+          <BottomTabBar
+            section={section}
+            onChange={(next) => {
+              setOpenContractId(null);
+              setSection(next);
+              if (next === 'dashboard') setDashboardKey((value) => value + 1);
+            }}
+          />
+        </View>
       )}
     </View>
   );

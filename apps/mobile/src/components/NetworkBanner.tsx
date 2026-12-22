@@ -1,11 +1,11 @@
 import type React from 'react';
-import { StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { tr } from '../locales/tr';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
-import { darkColors, lightColors, space, typography } from '../theme/tokens';
+import { lightColors, space, typography } from '../theme/tokens';
 
 export function NetworkBanner(): React.JSX.Element | null {
-  const colors = useColorScheme() === 'dark' ? darkColors : lightColors;
+  const colors = lightColors;
   const { isConnected, isInternetReachable } = useNetworkStatus();
   const offline = !isConnected || !isInternetReachable;
 

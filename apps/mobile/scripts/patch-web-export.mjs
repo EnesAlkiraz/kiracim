@@ -25,16 +25,16 @@ copyIfPresent(path.join(root, 'assets', 'icon.png'), path.join(dist, 'assets', '
 
 const pwaHead = [
   '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, shrink-to-fit=no" />',
-  '<meta name="theme-color" content="#0b1220" />',
-  '<meta name="background-color" content="#0b1220" />',
+  '<meta name="theme-color" content="#1D6BFF" />',
+  '<meta name="background-color" content="#F4F7FB" />',
   '<link rel="manifest" href="/manifest.json" />',
   '<link rel="icon" type="image/png" href="/favicon.png" />',
   '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />',
   '<meta name="apple-mobile-web-app-capable" content="yes" />',
   '<meta name="mobile-web-app-capable" content="yes" />',
-  '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
+  '<meta name="apple-mobile-web-app-status-bar-style" content="default" />',
   '<meta name="apple-mobile-web-app-title" content="Kiracım" />',
-  '<style id="kiracim-pwa">html,body{background-color:#0b1220;}</style>',
+  '<style id="kiracim-pwa">html,body{background-color:#F4F7FB;}</style>',
 ].join('\n');
 
 let html = readFileSync(indexPath, 'utf8');

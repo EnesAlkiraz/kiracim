@@ -48,7 +48,7 @@ export function AppHeader(props: {
 
 const styles = StyleSheet.create({
   wrap: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 1,
   },
   bar: {
     minHeight: layout.headerHeight,

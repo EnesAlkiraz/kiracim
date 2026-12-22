@@ -828,6 +828,13 @@ function computePanel(db: LocalDatabase): PanelSummary {
   };
 }
 
+function dropPendingPeriods(db: LocalDatabase, contractIds: Set<string>): void {
+  db.rentPeriods = db.rentPeriods.filter((period) => {
+    if (!contractIds.has(period.contractId)) return true;
+    return period.paymentStatus === 'paid' || period.paymentStatus === 'partial';
+  });
+}
+
 function unassignTenantInternal(db: LocalDatabase, tenantId: string): void {
   for (const property of db.properties.filter((row) => row.tenantId === tenantId && !row.archived)) {
     const contract = activeContractForProperty(db, property.id);
@@ -1078,16 +1085,30 @@ export async function updateLocalProperty(
   });
 }
 
-export async function archiveLocalProperty(id: string, version: number): Promise<void> {
+export async function archiveLocalProperty(id: string, _version: number): Promise<void> {
   await withDb((db) => {
-    const row = db.properties.find((property) => property.id === id && !property.archived);
+    const row = db.properties.find((property) => property.id === id);
     if (!row) return;
-    if (row.version !== version) throw new Error('Kayıt başka bir işlemle güncellenmiş.');
-    if (row.tenantId) unassignTenantInternal(db, row.tenantId);
-    row.archived = true;
-    row.version += 1;
-    for (const unit of db.units.filter((item) => item.propertyId === id)) {
-      unit.archived = true;
+    const unitIds = new Set(db.units.filter((unit) => unit.propertyId === id).map((unit) => unit.id));
+    const relatedContracts = db.contracts.filter((contract) => unitIds.has(contract.unitId));
+    const contractIds = new Set(relatedContracts.map((contract) => contract.id));
+    dropPendingPeriods(db, contractIds);
+    for (const contract of relatedContracts) {
+      contract.archived = true;
+      if (contract.lifecycleStatus === 'active') {
+        contract.lifecycleStatus = 'completed';
+        contract.endDate = todayInTimeZone(TZ);
+      }
+      contract.version += 1;
+    }
+    db.units = db.units.filter((unit) => unit.propertyId !== id);
+    db.properties = db.properties.filter((property) => property.id !== id);
+    for (const tenant of db.tenants) {
+      if (tenant.propertyId === id || tenant.id === row.tenantId) {
+        tenant.propertyId = null;
+        tenant.propertyName = null;
+        tenant.monthlyRentMinor = null;
+      }
     }
   });
 }
@@ -1342,14 +1363,18 @@ export async function updateLocalTenant(
   });
 }
 
-export async function archiveLocalTenant(id: string, version: number): Promise<void> {
+export async function archiveLocalTenant(id: string, _version: number): Promise<void> {
   await withDb((db) => {
-    const row = db.tenants.find((tenant) => tenant.id === id && !tenant.archived);
+    const row = db.tenants.find((tenant) => tenant.id === id);
     if (!row) return;
-    if (row.version !== version) throw new Error('Kayıt başka bir işlemle güncellenmiş.');
     unassignTenantInternal(db, row.id);
-    row.archived = true;
-    row.version += 1;
+    const relatedContracts = db.contracts.filter((contract) => contract.tenantId === id);
+    const contractIds = new Set(relatedContracts.map((contract) => contract.id));
+    dropPendingPeriods(db, contractIds);
+    for (const contract of relatedContracts) {
+      contract.archived = true;
+    }
+    db.tenants = db.tenants.filter((tenant) => tenant.id !== id);
   });
 }
 
@@ -1437,11 +1462,11 @@ export async function updateLocalContract(
   });
 }
 
-export async function archiveLocalContract(id: string, version: number): Promise<void> {
+export async function archiveLocalContract(id: string, _version: number): Promise<void> {
   await withDb((db) => {
-    const row = db.contracts.find((contract) => contract.id === id && !contract.archived);
+    const row = db.contracts.find((contract) => contract.id === id);
     if (!row) return;
-    if (row.version !== version) throw new Error('Kayıt başka bir işlemle güncellenmiş.');
+    dropPendingPeriods(db, new Set([row.id]));
     row.archived = true;
     row.lifecycleStatus = 'completed';
     row.version += 1;

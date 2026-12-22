@@ -25,7 +25,7 @@ import {
   type RentPeriodSummary,
 } from '../services/api-client';
 import { useColors } from '../theme/useColors';
-import { radius, space, touchTarget, typography } from '../theme/tokens';
+import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
 import { formatDateTr, formatMonthYearTr } from '../utils/format-date';
 import {
   hasOpenMaintenance,
@@ -269,7 +269,7 @@ export function DashboardScreen(props: {
   const progress = expected > 0 ? Math.min(100, Math.round((recorded / expected) * 100)) : 0;
   const isEmptyPortfolio = Boolean(panel && panel.totalProperties === 0);
   const today = todayInTimeZone('Europe/Istanbul');
-  const monthTitle = `${formatMonthYearTr(today, tr.dashboard.monthNames)} · ${tr.dashboard.collection}`;
+  const monthName = formatMonthYearTr(today, tr.dashboard.monthNames);
 
   return (
     <ScrollView
@@ -285,7 +285,13 @@ export function DashboardScreen(props: {
       ) : null}
 
       {panel && isEmptyPortfolio ? (
-        <View style={[styles.welcomeCard, { backgroundColor: colors.bgSurface }]}>
+        <View
+          style={[
+            styles.welcomeCard,
+            styles.cardChrome,
+            { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+          ]}
+        >
           <Text style={[typography.titleMd, { color: colors.textPrimary }]}>
             {tr.dashboard.welcomeTitle}
           </Text>
@@ -319,24 +325,26 @@ export function DashboardScreen(props: {
         </View>
       ) : panel ? (
         <>
-          <View style={[styles.progressCard, { backgroundColor: colors.bgSurface }]}>
+          <View style={[styles.heroCard, { backgroundColor: colors.accentPrimary }]}>
+            <Text style={[typography.caption, { color: 'rgba(255,255,255,0.82)' }]}>{monthName}</Text>
+            <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+              {tr.dashboard.collection}
+            </Text>
+            <Text style={styles.heroAmount}>{formatMoneyList(panel.monthlyRecordedRent)}</Text>
             <View style={styles.progressHead}>
-              <Text style={[typography.label, styles.flex, { color: colors.textPrimary }]}>
-                {monthTitle}
+              <Text style={[typography.caption, { color: 'rgba(255,255,255,0.82)' }]}>
+                {formatMoneyList(panel.monthlyRecordedRent)} / {formatMoneyList(panel.monthlyExpectedRent)}
               </Text>
-              <Text style={[typography.caption, { color: colors.textSecondary }]}>%{progress}</Text>
+              <Text style={[typography.caption, { color: colors.accentOnPrimary }]}>%{progress}</Text>
             </View>
-            <View style={[styles.track, { backgroundColor: colors.bgSubtle }]}>
+            <View style={[styles.track, { backgroundColor: 'rgba(255,255,255,0.28)' }]}>
               <View
                 style={[
                   styles.fill,
-                  { width: `${progress}%`, backgroundColor: colors.accentPrimary },
+                  { width: `${progress}%`, backgroundColor: colors.accentOnPrimary },
                 ]}
               />
             </View>
-            <Text style={[typography.caption, { color: colors.textMuted }]}>
-              {formatMoneyList(panel.monthlyRecordedRent)} / {formatMoneyList(panel.monthlyExpectedRent)}
-            </Text>
           </View>
 
           <View style={styles.grid}>
@@ -376,8 +384,8 @@ export function DashboardScreen(props: {
                 ]}
               >
                 <View style={styles.alertTop}>
-                  <View style={[styles.badge, { backgroundColor: colors.statusWarningBg }]}>
-                    <Text style={[typography.caption, { color: colors.statusWarningFg }]}>
+                  <View style={[styles.badge, { backgroundColor: colors.statusDangerBg }]}>
+                    <Text style={[typography.caption, { color: colors.statusDangerFg }]}>
                       {tr.dashboard.overdueTitle}
                     </Text>
                   </View>
@@ -419,7 +427,14 @@ export function DashboardScreen(props: {
                 onPress={() => openProperty(property.id)}
                 style={[
                   styles.alert,
-                  { backgroundColor: colors.statusInfoBg, borderColor: colors.statusInfoFg },
+                  styles.cardChrome,
+                  styles.renovationCard,
+                  {
+                    backgroundColor: colors.bgSurface,
+                    borderColor: colors.borderDefault,
+                    borderLeftWidth: 4,
+                    borderLeftColor: colors.accentPrimary,
+                  },
                 ]}
               >
                 <View style={[styles.badge, { backgroundColor: colors.statusInfoBg }]}>
@@ -441,7 +456,13 @@ export function DashboardScreen(props: {
             <EmptyState message={tr.dashboard.emptyCards} />
           ) : null}
 
-          <View style={[styles.monthCard, { backgroundColor: colors.bgSurface }]}>
+          <View
+            style={[
+              styles.monthCard,
+              styles.cardChrome,
+              { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+            ]}
+          >
             <Text style={[typography.label, { color: colors.textPrimary }]}>
               {tr.dashboard.thisMonthRent}
             </Text>
@@ -625,7 +646,13 @@ function KpiCard(props: {
 }): React.JSX.Element {
   const colors = useColors();
   return (
-    <View style={[styles.kpi, { backgroundColor: colors.bgSurface }]}>
+    <View
+      style={[
+        styles.kpi,
+        styles.cardChrome,
+        { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+      ]}
+    >
       <View style={[styles.kpiIcon, { backgroundColor: colors.accentSoft }]}>
         <Ionicons name={props.icon} size={16} color={colors.accentOnSoft} />
       </View>
@@ -646,13 +673,23 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: {
     padding: space[4],
-    gap: space[3],
-    paddingBottom: space[8],
+    gap: space[4],
+    paddingBottom: layout.scrollBottomPad,
   },
-  progressCard: {
+  cardChrome: {
+    borderWidth: 1,
+    ...shadow.card,
+  },
+  heroCard: {
     borderRadius: radius.lg,
-    padding: space[4],
+    padding: space[5],
     gap: space[2],
+  },
+  heroAmount: {
+    fontSize: 32,
+    lineHeight: 38,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   progressHead: {
     flexDirection: 'row',
@@ -699,6 +736,9 @@ const styles = StyleSheet.create({
     padding: space[4],
     gap: space[2],
   },
+  renovationCard: {
+    borderLeftWidth: 4,
+  },
   alertTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -730,10 +770,9 @@ const styles = StyleSheet.create({
     gap: space[2],
   },
   rentBadge: {
-    minHeight: touchTarget.minHeight,
-    minWidth: touchTarget.minHeight,
     borderRadius: radius.pill,
-    paddingHorizontal: space[3],
+    paddingHorizontal: space[2],
+    paddingVertical: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },

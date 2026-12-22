@@ -14,7 +14,7 @@ import {
 } from '../services/api-client';
 import { clearRecentSearches, loadRecentSearches, rememberSearch } from '../services/recent-searches';
 import { useColors } from '../theme/useColors';
-import { radius, space, touchTarget, typography } from '../theme/tokens';
+import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
 import { formatDateTr } from '../utils/format-date';
 
 type SearchFilter = 'all' | 'property' | 'tenant' | 'rent';
@@ -107,7 +107,11 @@ export function SearchScreen(props: {
         key={`${hit.type}:${hit.id}`}
         accessibilityRole="button"
         onPress={() => openHit(hit)}
-        style={[styles.hit, { backgroundColor: colors.bgSurface }]}
+        style={[
+          styles.hit,
+          styles.cardChrome,
+          { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+        ]}
       >
         <View style={[styles.hitIcon, { backgroundColor: colors.accentSoft }]}>
           <Ionicons
@@ -318,7 +322,7 @@ const styles = StyleSheet.create({
   content: {
     padding: space[4],
     gap: space[3],
-    paddingBottom: space[8],
+    paddingBottom: layout.scrollBottomPad,
   },
   searchBox: {
     minHeight: touchTarget.minHeight,
@@ -368,6 +372,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space[3],
+  },
+  cardChrome: {
+    borderWidth: 1,
+    ...shadow.card,
   },
   hitIcon: {
     width: 36,

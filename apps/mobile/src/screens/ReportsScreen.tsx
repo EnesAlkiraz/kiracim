@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { formatMoneyTr } from '@kiracim/shared';
+import { formatMoneyTr, todayInTimeZone } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
 import { tr } from '../locales/tr';
 import {
@@ -14,7 +14,7 @@ import {
 } from '../services/api-client';
 import { useColors } from '../theme/useColors';
 import { downloadTextFile } from '../utils/download-text';
-import { radius, space, typography } from '../theme/tokens';
+import { layout, radius, shadow, space, typography } from '../theme/tokens';
 
 const MONTH_NAMES = [
   'Oca',
@@ -78,6 +78,11 @@ export function ReportsScreen(props: {
   const remainingMinor = yearly
     ? Math.max(0, yearly.totalExpectedMinor - yearly.totalRecordedMinor)
     : 0;
+  const yearlyProgress =
+    yearly && yearly.totalExpectedMinor > 0
+      ? Math.min(100, Math.round((yearly.totalRecordedMinor / yearly.totalExpectedMinor) * 100))
+      : 0;
+  const currentMonth = Number(todayInTimeZone('Europe/Istanbul').slice(5, 7));
 
   return (
     <ScrollView
@@ -90,7 +95,13 @@ export function ReportsScreen(props: {
       ) : null}
 
       {yearly ? (
-        <View style={[styles.card, { backgroundColor: colors.bgSurface }]}>
+        <View
+          style={[
+            styles.card,
+            styles.cardChrome,
+            { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+          ]}
+        >
           <Text style={[typography.label, { color: colors.textPrimary }]}>
             {tr.reports.yearlyTotals} ({yearly.year})
           </Text>
@@ -118,6 +129,20 @@ export function ReportsScreen(props: {
               {formatMoneyTr(remainingMinor, yearly.currency as CurrencyCode)}
             </Text>
           </View>
+          <View style={styles.totalRow}>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              {tr.dashboard.collection}
+            </Text>
+            <Text style={[typography.caption, { color: colors.accentPrimary }]}>%{yearlyProgress}</Text>
+          </View>
+          <View style={[styles.trackThin, { backgroundColor: colors.accentSoft }]}>
+            <View
+              style={[
+                styles.fillThin,
+                { width: `${yearlyProgress}%`, backgroundColor: colors.accentPrimary },
+              ]}
+            />
+          </View>
         </View>
       ) : null}
 
@@ -125,35 +150,60 @@ export function ReportsScreen(props: {
       {yieldRows.length === 0 ? (
         <Text style={[typography.body, { color: colors.textMuted }]}>{tr.reports.empty}</Text>
       ) : (
-        yieldRows.map((row) => (
-          <Pressable
-            key={row.propertyId}
-            accessibilityRole="button"
-            accessibilityLabel={row.propertyName}
-            onPress={() => props.onOpenProperty?.(row.propertyId)}
-            style={[styles.card, { backgroundColor: colors.bgSurface }]}
-          >
-            <Text style={[typography.label, { color: colors.textPrimary }]}>
-              {row.propertyName} · {row.unitLabel}
-            </Text>
-            <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              {row.tenantName ?? tr.reports.noTenant}
-            </Text>
-            <Text style={[typography.body, { color: colors.textPrimary }]}>
-              {row.currentMonthlyRentMinor !== null && row.currency
-                ? formatMoneyTr(row.currentMonthlyRentMinor, row.currency as CurrencyCode)
-                : '—'}
-            </Text>
-            <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              {tr.reports.collectedYtd}:{' '}
-              {formatMoneyTr(row.collectedYtdMinor, (row.currency ?? 'TRY') as CurrencyCode)}
-            </Text>
-          </Pressable>
-        ))
+        yieldRows.map((row) => {
+          const expectedYtd = (row.currentMonthlyRentMinor ?? 0) * currentMonth;
+          const rowProgress =
+            expectedYtd > 0
+              ? Math.min(100, Math.round((row.collectedYtdMinor / expectedYtd) * 100))
+              : 0;
+          return (
+            <Pressable
+              key={row.propertyId}
+              accessibilityRole="button"
+              accessibilityLabel={row.propertyName}
+              onPress={() => props.onOpenProperty?.(row.propertyId)}
+              style={[
+                styles.card,
+                styles.cardChrome,
+                { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+              ]}
+            >
+              <Text style={[typography.label, { color: colors.textPrimary }]}>
+                {row.propertyName} · {row.unitLabel}
+              </Text>
+              <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                {row.tenantName ?? tr.reports.noTenant}
+              </Text>
+              <Text style={[typography.body, { color: colors.textPrimary }]}>
+                {row.currentMonthlyRentMinor !== null && row.currency
+                  ? formatMoneyTr(row.currentMonthlyRentMinor, row.currency as CurrencyCode)
+                  : '—'}
+              </Text>
+              <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                {tr.reports.collectedYtd}:{' '}
+                {formatMoneyTr(row.collectedYtdMinor, (row.currency ?? 'TRY') as CurrencyCode)}
+              </Text>
+              <View style={[styles.trackThin, { backgroundColor: colors.accentSoft }]}>
+                <View
+                  style={[
+                    styles.fillThin,
+                    { width: `${rowProgress}%`, backgroundColor: colors.accentPrimary },
+                  ]}
+                />
+              </View>
+            </Pressable>
+          );
+        })
       )}
 
       {yearly ? (
-        <View style={[styles.card, { backgroundColor: colors.bgSurface }]}>
+        <View
+          style={[
+            styles.card,
+            styles.cardChrome,
+            { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+          ]}
+        >
           <Text style={[typography.label, { color: colors.textPrimary }]}>
             {tr.reports.yearlySummary} ({yearly.year})
           </Text>
@@ -228,12 +278,16 @@ const styles = StyleSheet.create({
   content: {
     padding: space[4],
     gap: space[3],
-    paddingBottom: 120,
+    paddingBottom: layout.scrollBottomPad,
   },
   card: {
     borderRadius: radius.lg,
     padding: space[4],
     gap: space[2],
+  },
+  cardChrome: {
+    borderWidth: 1,
+    ...shadow.card,
   },
   totalRow: {
     flexDirection: 'row',
@@ -257,6 +311,15 @@ const styles = StyleSheet.create({
   },
   fill: {
     height: 8,
+    borderRadius: radius.pill,
+  },
+  trackThin: {
+    height: 4,
+    borderRadius: radius.pill,
+    overflow: 'hidden',
+  },
+  fillThin: {
+    height: 4,
     borderRadius: radius.pill,
   },
   exportRow: {

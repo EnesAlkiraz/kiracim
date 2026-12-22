@@ -76,7 +76,7 @@ export function BottomTabBar(props: {
 const styles = StyleSheet.create({
   bar: {
     minHeight: layout.tabBarHeight,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopWidth: 1,
     flexDirection: 'row',
     alignItems: 'flex-start',
     paddingTop: space[2],

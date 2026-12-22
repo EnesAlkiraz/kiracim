@@ -1,4 +1,3 @@
-import { clearAppLockTimestamps } from './app-lock';
 import { clearOfflineCache } from './offline-cache';
 import { clearPdfCacheMetadata } from './pdf-cache';
 import { clearRecentSearches } from './recent-searches';
@@ -11,6 +10,5 @@ export async function clearAllLocalSensitiveData(): Promise<void> {
     clearOfflineCache(),
     clearRecentSearches(),
     clearPdfCacheMetadata(),
-    clearAppLockTimestamps(),
   ]);
 }

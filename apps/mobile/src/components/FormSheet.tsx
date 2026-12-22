@@ -13,7 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { tr } from '../locales/tr';
 import { useColors } from '../theme/useColors';
-import { radius, space, touchTarget, typography } from '../theme/tokens';
+import { radius, shadow, space, touchTarget, typography } from '../theme/tokens';
 
 export function FormSheet(props: {
   visible: boolean;
@@ -40,8 +40,10 @@ export function FormSheet(props: {
         <View
           style={[
             styles.sheet,
+            shadow.card,
             {
               backgroundColor: colors.bgSurface,
+              borderColor: colors.borderDefault,
               paddingBottom: Math.max(insets.bottom, space[4]),
             },
           ]}
@@ -86,6 +88,7 @@ const styles = StyleSheet.create({
     maxHeight: '82%',
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
+    borderTopWidth: 1,
     paddingHorizontal: space[4],
   },
   handleWrap: {
