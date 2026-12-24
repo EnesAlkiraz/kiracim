@@ -2,12 +2,20 @@ import type { LoginInput, RegisterInput } from '@kiracim/shared';
 import { ApiClientError } from './api-errors';
 import type {
   AccountProfile,
+  ActivityEvent,
+  ContractRentCalendar,
+  ExpenseCategory,
+  ExpenseRecord,
   LeaseContractDetail,
+  LifecycleAlert,
+  LocalDataHealth,
   PanelSummary,
   MaintenanceNote,
+  PaymentReceipt,
   PropertyKind,
   PropertyStatus,
   PropertySummary,
+  RentCalendarMonth,
   RentPeriodSummary,
   RentYieldRow,
   SearchHit,
@@ -18,29 +26,39 @@ import type {
 } from './domain-types';
 import {
   addLocalMaintenanceNote,
+  applyLocalRentIncrease,
   archiveLocalContract,
   archiveLocalProperty,
   archiveLocalTenant,
   archiveLocalUnit,
   assignLocalTenantToProperty,
   createLocalContract,
+  createLocalExpense,
   createLocalProperty,
   createLocalTenant,
   createLocalUnit,
+  deleteLocalExpense,
   deleteLocalMaintenanceNote,
   ensureLocalDatabase,
   exportLocalDatabaseBackup,
   exportLocalRentYield,
   getLocalContract,
+  getLocalContractRentCalendar,
+  getLocalPaymentReceipt,
   getLocalProperty,
+  getLocalPropertyRentCalendar,
   getLocalPropertyRentStatus,
+  getLocalDataHealth,
   getLocalPanelSummary,
   getLocalProfile,
   getLocalRentYieldReport,
   getLocalSessions,
   getLocalTenant,
   getLocalYearlySummary,
+  listLocalActivity,
   listLocalContractsForUnit,
+  listLocalExpenses,
+  listLocalLifecycleAlerts,
   listLocalProperties,
   listLocalRentPeriods,
   listLocalTenants,
@@ -51,6 +69,7 @@ import {
   loadLocalSampleData,
   registerLocalAccount,
   resetLocalDatabase,
+  setLocalContractRentMonthStatus,
   setLocalPropertyRentPaid,
   subscribeLocalData,
   toggleLocalMaintenanceNote,
@@ -67,13 +86,21 @@ import type { StoredTokens } from './secure-storage';
 export { ApiClientError };
 export type {
   AccountProfile,
+  ActivityEvent,
+  ContractRentCalendar,
+  ExpenseCategory,
+  ExpenseRecord,
   LeaseContractDetail,
+  LifecycleAlert,
+  LocalDataHealth,
   PanelSummary,
   MaintenanceNote,
+  PaymentReceipt,
   PropertyKind,
   PropertyRentStatus,
   PropertyStatus,
   PropertySummary,
+  RentCalendarMonth,
   RentPeriodSummary,
   RentYieldRow,
   SearchHit,
@@ -215,6 +242,29 @@ export async function deleteMaintenanceNote(
   return wrap(() => deleteLocalMaintenanceNote(propertyId, noteId));
 }
 
+export async function listExpenses(propertyId: string): Promise<ExpenseRecord[]> {
+  return wrap(() => listLocalExpenses(propertyId));
+}
+
+export async function createExpense(input: {
+  propertyId: string;
+  category: ExpenseCategory;
+  title: string;
+  amountMinor: number;
+  date: string;
+  note?: string;
+}): Promise<ExpenseRecord> {
+  return wrap(() => createLocalExpense(input));
+}
+
+export async function deleteExpense(expenseId: string): Promise<void> {
+  return wrap(() => deleteLocalExpense(expenseId));
+}
+
+export async function getPaymentReceipt(periodId: string): Promise<PaymentReceipt> {
+  return wrap(() => getLocalPaymentReceipt(periodId));
+}
+
 export async function getPropertyRentStatus(propertyId: string): Promise<PropertyRentStatus> {
   return wrap(() => getLocalPropertyRentStatus(propertyId));
 }
@@ -347,6 +397,39 @@ export async function fetchPanelSummary(_signal?: AbortSignal): Promise<PanelSum
   return getLocalPanelSummary();
 }
 
+export async function listLifecycleAlerts(): Promise<LifecycleAlert[]> {
+  return wrap(() => listLocalLifecycleAlerts());
+}
+
+export async function getPropertyRentCalendar(
+  propertyId: string,
+): Promise<ContractRentCalendar | null> {
+  return wrap(() => getLocalPropertyRentCalendar(propertyId));
+}
+
+export async function getContractRentCalendar(contractId: string): Promise<ContractRentCalendar> {
+  return wrap(() => getLocalContractRentCalendar(contractId));
+}
+
+export async function setContractRentMonthStatus(
+  contractId: string,
+  year: number,
+  month: number,
+  status: 'paid' | 'partial' | 'pending',
+  paidAmountMinor?: number,
+): Promise<ContractRentCalendar> {
+  return wrap(() =>
+    setLocalContractRentMonthStatus(contractId, year, month, status, paidAmountMinor),
+  );
+}
+
+export async function applyRentIncrease(
+  contractId: string,
+  input: { ratePercent: number; effectiveYearMonth: string },
+): Promise<ContractRentCalendar> {
+  return wrap(() => applyLocalRentIncrease(contractId, input));
+}
+
 export async function globalSearch(query: string): Promise<SearchHit[]> {
   return localGlobalSearch(query);
 }
@@ -376,4 +459,12 @@ export async function resetLocalAppData(): Promise<void> {
 
 export async function loadSampleAppData(): Promise<void> {
   return wrap(() => loadLocalSampleData());
+}
+
+export async function fetchActivityFeed(limit = 12): Promise<ActivityEvent[]> {
+  return wrap(() => listLocalActivity(limit));
+}
+
+export async function fetchLocalDataHealth(): Promise<LocalDataHealth> {
+  return wrap(() => getLocalDataHealth());
 }

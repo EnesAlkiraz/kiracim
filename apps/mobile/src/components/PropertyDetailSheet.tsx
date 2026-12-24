@@ -2,22 +2,30 @@ import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { formatMoneyTr, parseMajorAmountToMinor, todayInTimeZone } from '@kiracim/shared';
+import { formatMoneyTr, isValidCalendarDate, parseMajorAmountToMinor, todayInTimeZone } from '@kiracim/shared';
 import { FormSheet } from './FormSheet';
+import { PaymentReceiptModal } from './PaymentReceiptModal';
+import { ReceiptButton } from './ReceiptButton';
+import { ReminderActions } from './ReminderActions';
+import { RentCalendar } from './RentCalendar';
+import { RentIncreaseCard } from './RentIncreaseCard';
 import { tr } from '../locales/tr';
 import { confirmAction } from '../utils/confirm-action';
-import { formatDateTr, isPaymentDayOutOfRange } from '../utils/format-date';
+import { formatDateTr, formatMonthYearTr, isPaymentDayOutOfRange } from '../utils/format-date';
 import { rentBadgeKind, rentBadgeLabel } from '../utils/rent-status';
 import {
   addMaintenanceNote,
   ApiClientError,
   archiveProperty,
   assignTenantToProperty,
+  createExpense,
   createTenant,
+  deleteExpense,
   deleteMaintenanceNote,
   getProperty,
   getPropertyRentStatus,
   listContractsForUnit,
+  listExpenses,
   listTenants,
   listUnits,
   markRentPeriodPaid,
@@ -25,11 +33,21 @@ import {
   toggleMaintenanceNote,
   unassignTenantFromProperty,
   updateProperty,
+  type ExpenseCategory,
+  type ExpenseRecord,
   type PropertyRentStatus,
   type PropertyStatus,
   type PropertySummary,
   type TenantSummary,
 } from '../services/api-client';
+
+const EXPENSE_CATEGORIES: readonly ExpenseCategory[] = [
+  'Tadilat',
+  'Bakım',
+  'Vergi',
+  'Sigorta',
+  'Diğer',
+];
 import { useColors } from '../theme/useColors';
 import { radius, space, touchTarget, typography } from '../theme/tokens';
 
@@ -80,20 +98,29 @@ export function PropertyDetailSheet(props: {
   const [newTenantPhone, setNewTenantPhone] = useState('');
   const [collectAmount, setCollectAmount] = useState('');
   const [contractId, setContractId] = useState<string | null>(null);
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
+  const [expenseCategory, setExpenseCategory] = useState<ExpenseCategory>('Bakım');
+  const [expenseTitle, setExpenseTitle] = useState('');
+  const [expenseAmount, setExpenseAmount] = useState('');
+  const [expenseDate, setExpenseDate] = useState(todayInTimeZone('Europe/Istanbul'));
+  const [expenseNote, setExpenseNote] = useState('');
+  const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   async function reload(): Promise<void> {
     if (!props.propertyId) return;
     setErrorText(null);
     try {
-      const [row, tenantRows, status] = await Promise.all([
+      const [row, tenantRows, status, expenseRows] = await Promise.all([
         getProperty(props.propertyId),
         listTenants(''),
         getPropertyRentStatus(props.propertyId),
+        listExpenses(props.propertyId),
       ]);
       setProperty(row);
       setTenants(tenantRows);
       setRentStatus(status);
+      setExpenses(expenseRows);
       setRent(majorFromMinor(row.monthlyRentMinor));
       setDues(majorFromMinor(row.duesMinor));
       setDeposit(majorFromMinor(row.depositMinor));
@@ -254,6 +281,52 @@ export function PropertyDetailSheet(props: {
     props.onOpenContract(contractId);
   }
 
+  function addExpense(): void {
+    if (!property) return;
+    if (!expenseTitle.trim()) {
+      setErrorText(tr.portfolio.expenseTitleRequired);
+      return;
+    }
+    const parsed = parseMajorAmountToMinor(expenseAmount);
+    if (parsed === null || parsed <= 0) {
+      setErrorText(tr.portfolio.expenseInvalidAmount);
+      return;
+    }
+    if (!isValidCalendarDate(expenseDate.trim())) {
+      setErrorText(tr.portfolio.expenseDateInvalid);
+      return;
+    }
+    setErrorText(null);
+    void createExpense({
+      propertyId: property.id,
+      category: expenseCategory,
+      title: expenseTitle.trim(),
+      amountMinor: parsed,
+      date: expenseDate.trim(),
+      note: expenseNote.trim(),
+    })
+      .then(() => {
+        setExpenseTitle('');
+        setExpenseAmount('');
+        setExpenseNote('');
+        setExpenseDate(todayInTimeZone('Europe/Istanbul'));
+        return reload();
+      })
+      .catch((err: unknown) =>
+        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+      );
+  }
+
+  function requestDeleteExpense(expense: ExpenseRecord): void {
+    confirmAction(tr.portfolio.expenses, tr.portfolio.expenseDeleteConfirm, () => {
+      void deleteExpense(expense.id)
+        .then(() => reload())
+        .catch((err: unknown) =>
+          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+        );
+    });
+  }
+
   function confirmRemoveProperty(): void {
     if (!property) return;
     confirmAction(
@@ -277,6 +350,7 @@ export function PropertyDetailSheet(props: {
   };
 
   return (
+    <>
     <FormSheet
       visible={Boolean(props.propertyId)}
       title={property?.name ?? tr.portfolio.propertyDetail}
@@ -457,20 +531,59 @@ export function PropertyDetailSheet(props: {
                 </>
               ) : null}
               {rentStatus.paymentStatus === 'paid' || rentStatus.paymentStatus === 'partial' ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => requestRevert()}
-                  style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
-                >
-                  <Text style={[typography.label, { color: colors.accentPrimary }]}>
-                    {tr.portfolio.revertPending}
-                  </Text>
-                </Pressable>
+                <>
+                  {rentStatus.periodId ? (
+                    <ReceiptButton onPress={() => setReceiptPeriodId(rentStatus.periodId)} />
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => requestRevert()}
+                    style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
+                  >
+                    <Text style={[typography.label, { color: colors.accentPrimary }]}>
+                      {tr.portfolio.revertPending}
+                    </Text>
+                  </Pressable>
+                </>
+              ) : null}
+              {property.tenantId &&
+              (rentStatus.paymentStatus === 'pending' || rentStatus.paymentStatus === 'partial') ? (
+                <ReminderActions
+                  phone={tenants.find((tenant) => tenant.id === property.tenantId)?.phone}
+                  tenantName={property.tenantName ?? 'Kiracı'}
+                  propertyName={property.name}
+                  monthLabel={
+                    rentStatus.dueDate
+                      ? formatMonthYearTr(rentStatus.dueDate, tr.dashboard.monthNames)
+                      : tr.dashboard.thisMonthRent
+                  }
+                  amountMinor={remainingMinor(rentStatus) || rentStatus.amountMinor}
+                  dueDate={rentStatus.dueDate ?? todayInTimeZone('Europe/Istanbul')}
+                />
               ) : null}
             </>
           ) : (
             <Text style={[typography.caption, { color: colors.textMuted }]}>{tr.portfolio.noActiveRent}</Text>
           )}
+
+          {contractId ? (
+            <>
+              <RentCalendar
+                propertyId={property.id}
+                contractId={contractId}
+                onChanged={() => {
+                  void reload();
+                }}
+              />
+              <RentIncreaseCard
+                propertyId={property.id}
+                contractId={contractId}
+                onApplied={() => {
+                  void reload();
+                }}
+              />
+            </>
+          ) : null}
 
           {contractId && props.onOpenContract ? (
             <Pressable
@@ -555,6 +668,110 @@ export function PropertyDetailSheet(props: {
             </Text>
           </Pressable>
 
+          <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.portfolio.expenses}</Text>
+          {expenses.length === 0 ? (
+            <Text style={[typography.caption, { color: colors.textMuted }]}>
+              {tr.portfolio.expenseEmpty}
+            </Text>
+          ) : (
+            expenses.map((expense) => (
+              <View key={expense.id} style={[styles.noteRow, { backgroundColor: colors.bgSubtle }]}>
+                <View style={styles.flex}>
+                  <Text style={[typography.body, { color: colors.textPrimary }]}>{expense.title}</Text>
+                  <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                    {expense.category} · {formatDateTr(expense.date)} ·{' '}
+                    {formatMoneyTr(expense.amountMinor, 'TRY')}
+                  </Text>
+                  {expense.note ? (
+                    <Text style={[typography.caption, { color: colors.textMuted }]}>{expense.note}</Text>
+                  ) : null}
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={tr.portfolio.archive}
+                  onPress={() => requestDeleteExpense(expense)}
+                  hitSlop={8}
+                  style={styles.iconBtn}
+                >
+                  <Ionicons name="trash-outline" size={16} color={colors.statusDangerFg} />
+                </Pressable>
+              </View>
+            ))
+          )}
+          <Text style={[typography.caption, { color: colors.textSecondary }]}>
+            {tr.portfolio.expenseCategory}
+          </Text>
+          <View style={styles.chips}>
+            {EXPENSE_CATEGORIES.map((category) => {
+              const active = expenseCategory === category;
+              return (
+                <Pressable
+                  key={category}
+                  accessibilityRole="button"
+                  onPress={() => setExpenseCategory(category)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active ? colors.accentPrimary : colors.bgSubtle,
+                      borderColor: active ? colors.accentPrimary : colors.borderDefault,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      typography.caption,
+                      { color: active ? colors.accentOnPrimary : colors.textSecondary },
+                    ]}
+                  >
+                    {category}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <TextInput
+            accessibilityLabel={tr.portfolio.expenseTitle}
+            value={expenseTitle}
+            onChangeText={setExpenseTitle}
+            placeholder={tr.portfolio.expenseTitle}
+            placeholderTextColor={colors.textMuted}
+            style={[styles.input, inputStyle]}
+          />
+          <TextInput
+            accessibilityLabel={tr.portfolio.expenseAmount}
+            value={expenseAmount}
+            onChangeText={setExpenseAmount}
+            keyboardType="decimal-pad"
+            placeholder={tr.portfolio.expenseAmount}
+            placeholderTextColor={colors.textMuted}
+            style={[styles.input, inputStyle]}
+          />
+          <TextInput
+            accessibilityLabel={tr.portfolio.expenseDate}
+            value={expenseDate}
+            onChangeText={setExpenseDate}
+            placeholder={tr.portfolio.expenseDate}
+            placeholderTextColor={colors.textMuted}
+            style={[styles.input, inputStyle]}
+          />
+          <TextInput
+            accessibilityLabel={tr.portfolio.expenseNote}
+            value={expenseNote}
+            onChangeText={setExpenseNote}
+            placeholder={tr.portfolio.expenseNote}
+            placeholderTextColor={colors.textMuted}
+            style={[styles.input, inputStyle]}
+          />
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => addExpense()}
+            style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
+          >
+            <Text style={[typography.label, { color: colors.accentPrimary }]}>
+              {tr.portfolio.addExpense}
+            </Text>
+          </Pressable>
+
           <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.portfolio.maintenance}</Text>
           {property.maintenanceNotes.map((note) => (
             <View key={note.id} style={[styles.noteRow, { backgroundColor: colors.bgSubtle }]}>
@@ -636,6 +853,8 @@ export function PropertyDetailSheet(props: {
         </>
       ) : null}
     </FormSheet>
+    <PaymentReceiptModal periodId={receiptPeriodId} onClose={() => setReceiptPeriodId(null)} />
+    </>
   );
 }
 

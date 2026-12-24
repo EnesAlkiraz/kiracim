@@ -6,7 +6,10 @@ import { formatMoneyTr, parseMajorAmountToMinor, todayInTimeZone } from '@kiraci
 import { EmptyState } from '../components/EmptyState';
 import { FormSheet } from '../components/FormSheet';
 import { LocationPickerModal, LocationSelectRow } from '../components/LocationPickerModal';
+import { PaymentReceiptModal } from '../components/PaymentReceiptModal';
 import { PropertyDetailSheet } from '../components/PropertyDetailSheet';
+import { ReceiptButton } from '../components/ReceiptButton';
+import { ReminderActions } from '../components/ReminderActions';
 import { listDistricts, listProvinces } from '../data/tr-locations';
 import { loadOfflineSnapshot, saveOfflineProperties } from '../services/offline-cache';
 import { tr } from '../locales/tr';
@@ -35,7 +38,7 @@ import {
 import { useColors } from '../theme/useColors';
 import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
 import { confirmAction } from '../utils/confirm-action';
-import { formatDateTr, isPaymentDayOutOfRange } from '../utils/format-date';
+import { formatDateTr, formatMonthYearTr, isPaymentDayOutOfRange } from '../utils/format-date';
 import { rentBadgeKind, rentBadgeLabel, type RentBadgeKind } from '../utils/rent-status';
 
 type SheetKind = 'property' | 'tenant' | null;
@@ -96,6 +99,8 @@ export function PortfolioScreen(props: {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
   const [detailPropertyId, setDetailPropertyId] = useState<string | null>(null);
   const [detailTenant, setDetailTenant] = useState<TenantSummary | null>(null);
+  const [tenantRentStatus, setTenantRentStatus] = useState<PropertyRentStatus | null>(null);
+  const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
   const [editingPropertyId, setEditingPropertyId] = useState<string | null>(null);
   const [editingPropertyTenantId, setEditingPropertyTenantId] = useState<string | null>(null);
   const [editingTenantId, setEditingTenantId] = useState<string | null>(null);
@@ -173,6 +178,16 @@ export function PortfolioScreen(props: {
       props.onAddPropertyConsumed?.();
     }
   }, [props.openAddProperty]);
+
+  useEffect(() => {
+    if (!detailTenant?.propertyId) {
+      setTenantRentStatus(null);
+      return;
+    }
+    void getPropertyRentStatus(detailTenant.propertyId)
+      .then(setTenantRentStatus)
+      .catch(() => setTenantRentStatus(null));
+  }, [detailTenant]);
 
   useEffect(() => {
     if (props.openPropertyId) {
@@ -622,6 +637,30 @@ export function PortfolioScreen(props: {
                       ) : null}
                     </View>
                   </Pressable>
+                  {rentStatus &&
+                  (rentKind === 'pending' || rentKind === 'overdue' || rentKind === 'partial') ? (
+                    <ReminderActions
+                      phone={
+                        tenants.find((tenant) => tenant.id === item.tenantId)?.phone ?? null
+                      }
+                      tenantName={item.tenantName ?? 'Kiracı'}
+                      propertyName={item.name}
+                      monthLabel={
+                        rentStatus.dueDate
+                          ? formatMonthYearTr(rentStatus.dueDate, tr.dashboard.monthNames)
+                          : tr.dashboard.thisMonthRent
+                      }
+                      amountMinor={Math.max(
+                        0,
+                        rentStatus.amountMinor - (rentStatus.paidAmountMinor ?? 0),
+                      )}
+                      dueDate={rentStatus.dueDate ?? todayInTimeZone('Europe/Istanbul')}
+                    />
+                  ) : null}
+                  {rentStatus?.periodId &&
+                  (rentKind === 'paid' || rentKind === 'partial') ? (
+                    <ReceiptButton onPress={() => setReceiptPeriodId(rentStatus.periodId)} />
+                  ) : null}
                   <View style={[styles.actionRow, { borderTopColor: colors.borderDefault }]}>
                     <Pressable
                       accessibilityRole="button"
@@ -1088,6 +1127,32 @@ export function PortfolioScreen(props: {
             <Text style={[typography.body, { color: colors.textSecondary }]}>
               {tr.portfolio.endDate}: {formatDateTr(detailTenant.endDate)}
             </Text>
+            <ReminderActions
+              phone={detailTenant.phone}
+              tenantName={detailTenant.fullName}
+              propertyName={detailTenant.propertyName ?? 'Mülk'}
+              monthLabel={
+                tenantRentStatus?.dueDate
+                  ? formatMonthYearTr(tenantRentStatus.dueDate, tr.dashboard.monthNames)
+                  : formatMonthYearTr(todayInTimeZone('Europe/Istanbul'), tr.dashboard.monthNames)
+              }
+              amountMinor={
+                tenantRentStatus
+                  ? Math.max(
+                      0,
+                      tenantRentStatus.amountMinor - (tenantRentStatus.paidAmountMinor ?? 0),
+                    ) || tenantRentStatus.amountMinor
+                  : (detailTenant.monthlyRentMinor ?? 0)
+              }
+              dueDate={
+                tenantRentStatus?.dueDate ?? todayInTimeZone('Europe/Istanbul')
+              }
+            />
+            {tenantRentStatus?.periodId &&
+            (tenantRentStatus.paymentStatus === 'paid' ||
+              tenantRentStatus.paymentStatus === 'partial') ? (
+              <ReceiptButton onPress={() => setReceiptPeriodId(tenantRentStatus.periodId)} />
+            ) : null}
             {detailTenant.propertyId && props.onOpenContract ? (
               <Pressable
                 accessibilityRole="button"
@@ -1142,6 +1207,7 @@ export function PortfolioScreen(props: {
           </>
         ) : null}
       </FormSheet>
+      <PaymentReceiptModal periodId={receiptPeriodId} onClose={() => setReceiptPeriodId(null)} />
     </View>
   );
 }

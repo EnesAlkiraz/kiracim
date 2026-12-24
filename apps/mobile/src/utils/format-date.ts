@@ -12,6 +12,13 @@ export function formatMonthYearTr(isoDate: string, monthNames: readonly string[]
   return name ? `${name} ${year}` : year;
 }
 
+export function formatYearMonthTr(yearMonth: string, monthNames: readonly string[]): string {
+  const year = yearMonth.slice(0, 4);
+  const month = Number.parseInt(yearMonth.slice(5, 7), 10);
+  const name = monthNames[month - 1];
+  return name ? `${name} ${year}` : yearMonth;
+}
+
 export function isPaymentDayOutOfRange(value: string): boolean {
   if (!value.trim()) return false;
   const day = Number.parseInt(value, 10);

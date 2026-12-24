@@ -100,6 +100,7 @@ export function AuthScreen(): React.JSX.Element {
                   setPendingPropertyId(propertyId);
                   setSection('portfolio');
                 }}
+                onOpenReports={() => setSection('reports')}
               />
             ) : null}
             {section === 'search' ? (

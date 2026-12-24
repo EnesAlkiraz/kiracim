@@ -1,13 +1,22 @@
 import type { LeaseLifecycleStatus, RegisterInput } from '@kiracim/shared';
-import { sanitizeCsvCell, todayInTimeZone } from '@kiracim/shared';
+import { isValidCalendarDate, sanitizeCsvCell, todayInTimeZone } from '@kiracim/shared';
 import type {
   AccountProfile,
+  ActivityEvent,
+  ContractRentCalendar,
+  ExpenseCategory,
+  ExpenseRecord,
   LeaseContractDetail,
+  LifecycleAlert,
+  LocalDataHealth,
   MaintenanceNote,
   PanelSummary,
+  PaymentReceipt,
   PropertyKind,
   PropertyStatus,
   PropertySummary,
+  RentCalendarDisplayStatus,
+  RentCalendarMonth,
   RentPeriodSummary,
   RentYieldRow,
   SearchHit,
@@ -37,6 +46,9 @@ export interface TenantRecord extends TenantSummary {
 export interface ContractRecord extends LeaseContractDetail {
   tenantId: string;
   archived?: boolean;
+  increaseMonth?: number;
+  rentEffectiveFrom?: string | null;
+  lastIncreaseYearMonth?: string | null;
 }
 
 export interface RentPeriodRecord {
@@ -47,18 +59,43 @@ export interface RentPeriodRecord {
   currency: string;
   paymentStatus: 'pending' | 'paid' | 'partial' | 'cancelled';
   paidAmountMinor?: number;
+  paidAt?: string | null;
   version: number;
 }
 
 interface LocalDatabase {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   profile: AccountProfile;
   properties: PropertyRecord[];
   units: UnitRecord[];
   tenants: TenantRecord[];
   contracts: ContractRecord[];
   rentPeriods: RentPeriodRecord[];
+  expenses: ExpenseRecord[];
 }
+
+const EXPENSE_CATEGORIES: readonly ExpenseCategory[] = [
+  'Tadilat',
+  'Bakım',
+  'Vergi',
+  'Sigorta',
+  'Diğer',
+];
+
+const MONTH_NAMES_TR = [
+  'Ocak',
+  'Şubat',
+  'Mart',
+  'Nisan',
+  'Mayıs',
+  'Haziran',
+  'Temmuz',
+  'Ağustos',
+  'Eylül',
+  'Ekim',
+  'Kasım',
+  'Aralık',
+] as const;
 
 export interface PropertyRentStatus {
   periodId: string | null;
@@ -124,6 +161,38 @@ function fromMonthIndex(index: number): { year: number; month: number } {
   return { year: Math.floor(index / 12), month: (index % 12) + 1 };
 }
 
+function yearMonthKey(year: number, month: number): string {
+  return `${year}-${pad2(month)}`;
+}
+
+function addDaysIso(iso: string, days: number): string {
+  const parts = iso.split('-');
+  const year = Number.parseInt(parts[0] ?? '', 10);
+  const month = Number.parseInt(parts[1] ?? '', 10);
+  const day = Number.parseInt(parts[2] ?? '', 10);
+  const utc = Date.UTC(year, month - 1, day + days);
+  const next = new Date(utc);
+  return `${next.getUTCFullYear()}-${pad2(next.getUTCMonth() + 1)}-${pad2(next.getUTCDate())}`;
+}
+
+function daysUntil(fromIso: string, toIso: string): number {
+  const from = Date.parse(`${fromIso}T00:00:00Z`);
+  const to = Date.parse(`${toIso}T00:00:00Z`);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return Number.NaN;
+  return Math.round((to - from) / 86_400_000);
+}
+
+function calendarDisplayStatus(
+  period: RentPeriodRecord | undefined,
+  today: string,
+): RentCalendarDisplayStatus {
+  if (!period || period.paymentStatus === 'cancelled') return 'none';
+  if (period.paymentStatus === 'paid') return 'paid';
+  if (period.paymentStatus === 'partial') return 'partial';
+  if (period.dueDate < today) return 'overdue';
+  return 'pending';
+}
+
 function remainingAmountMinor(period: RentPeriodRecord): number {
   const paid = period.paidAmountMinor ?? 0;
   return Math.max(0, period.amountMinor - paid);
@@ -162,6 +231,49 @@ function asKind(value: unknown): PropertyKind {
 
 function asStatus(value: unknown): PropertyStatus {
   return value === 'rented' || value === 'renovation' || value === 'vacant' ? value : 'vacant';
+}
+
+function asExpenseCategory(value: unknown): ExpenseCategory {
+  return EXPENSE_CATEGORIES.includes(value as ExpenseCategory)
+    ? (value as ExpenseCategory)
+    : 'Diğer';
+}
+
+function normalizeExpense(row: ExpenseRecord): ExpenseRecord | null {
+  if (!row || typeof row.id !== 'string' || typeof row.propertyId !== 'string') return null;
+  const amountMinor = Number.isFinite(row.amountMinor) ? Math.max(0, Math.round(row.amountMinor)) : 0;
+  const date = typeof row.date === 'string' && isValidCalendarDate(row.date) ? row.date : todayInTimeZone(TZ);
+  return {
+    id: row.id,
+    propertyId: row.propertyId,
+    category: asExpenseCategory(row.category),
+    title: typeof row.title === 'string' ? row.title : '',
+    amountMinor,
+    date,
+    note: typeof row.note === 'string' ? row.note : '',
+  };
+}
+
+function expensesForYear(db: LocalDatabase, year: number, propertyId?: string): ExpenseRecord[] {
+  const prefix = String(year);
+  const activeIds = new Set(activeProperties(db).map((property) => property.id));
+  return db.expenses.filter((row) => {
+    if (propertyId && row.propertyId !== propertyId) return false;
+    if (!activeIds.has(row.propertyId)) return false;
+    return row.date.startsWith(prefix);
+  });
+}
+
+function monthLabelFromDueDate(dueDate: string): string {
+  const month = Number.parseInt(dueDate.slice(5, 7), 10);
+  const year = dueDate.slice(0, 4);
+  const name = MONTH_NAMES_TR[month - 1];
+  return name ? `${name} ${year}` : dueDate.slice(0, 7);
+}
+
+function receiptNumber(period: RentPeriodRecord): string {
+  const compact = period.dueDate.replace(/-/g, '').slice(0, 6);
+  return `MK-${compact}-${period.id.replace(/-/g, '').slice(0, 6).toUpperCase()}`;
 }
 
 function notifyListeners(): void {
@@ -218,7 +330,7 @@ function emptyTenantFields(): Pick<
 
 function buildEmptyDb(): LocalDatabase {
   return {
-    version: 2,
+    version: 3,
     profile: {
       userId: 'local-user',
       accountId: 'local-account',
@@ -235,7 +347,87 @@ function buildEmptyDb(): LocalDatabase {
     tenants: [],
     contracts: [],
     rentPeriods: [],
+    expenses: [],
   };
+}
+
+function seedHistoryPeriod(input: {
+  id: string;
+  contractId: string;
+  year: number;
+  month: number;
+  paymentDay: number;
+  amountMinor: number;
+  status: 'paid' | 'partial' | 'pending';
+  paidAmountMinor?: number;
+}): RentPeriodRecord {
+  const dueDate = dueDateForMonth(input.year, input.month, input.paymentDay);
+  const paid = input.status === 'paid' || input.status === 'partial';
+  return {
+    id: input.id,
+    contractId: input.contractId,
+    dueDate,
+    amountMinor: input.amountMinor,
+    currency: 'TRY',
+    paymentStatus: input.status,
+    ...(paid
+      ? {
+          paidAmountMinor:
+            input.status === 'paid'
+              ? input.amountMinor
+              : (input.paidAmountMinor ?? Math.round(input.amountMinor / 2)),
+          paidAt: dueDate,
+        }
+      : {}),
+    version: 1,
+  };
+}
+
+function buildSeedHistory(input: {
+  contractId: string;
+  startDate: string;
+  paymentDay: number;
+  amountMinor: number;
+  currentStatus: 'paid' | 'partial' | 'pending';
+  partialMonthsAgo?: number;
+  pendingMonthsAgo?: number[];
+}): RentPeriodRecord[] {
+  const current = currentYearMonth();
+  const currentIdx = monthIndex(current.year, current.month);
+  const start = parseYearMonth(input.startDate);
+  const startIdx = start ? monthIndex(start.year, start.month) : currentIdx - 11;
+  const periods: RentPeriodRecord[] = [];
+  for (let ago = 11; ago >= 0; ago -= 1) {
+    const idx = currentIdx - ago;
+    if (idx < startIdx) continue;
+    const { year, month } = fromMonthIndex(idx);
+    const key = yearMonthKey(year, month);
+    let status: 'paid' | 'partial' | 'pending' = 'paid';
+    if (ago === 0) status = input.currentStatus;
+    else if (input.partialMonthsAgo === ago) status = 'partial';
+    else if (input.pendingMonthsAgo?.includes(ago)) status = 'pending';
+    periods.push(
+      seedHistoryPeriod({
+        id: `seed-${input.contractId.slice(0, 8)}-${key}`,
+        contractId: input.contractId,
+        year,
+        month,
+        paymentDay: input.paymentDay,
+        amountMinor: input.amountMinor,
+        status,
+        ...(status === 'partial'
+          ? { paidAmountMinor: Math.round(input.amountMinor * 0.55) }
+          : {}),
+      }),
+    );
+  }
+  return periods;
+}
+
+function seedMonthDate(monthsAgo: number, day: number): string {
+  const current = currentYearMonth();
+  const { year, month } = fromMonthIndex(monthIndex(current.year, current.month) - monthsAgo);
+  return dueDateForMonth(year, month, day);
 }
 
 function buildSeedDb(): LocalDatabase {
@@ -243,18 +435,26 @@ function buildSeedDb(): LocalDatabase {
   const p2 = '22222222-2222-4222-8222-222222222222';
   const p3 = '12121212-1212-4121-8121-121212121212';
   const p4 = '13131313-1313-4131-8131-131313131313';
+  const p5 = '15151515-1515-4151-8151-151515151515';
+  const p6 = '16161616-1616-4161-8161-161616161616';
   const u1 = '33333333-3333-4333-8333-333333333333';
   const u2 = '44444444-4444-4444-8444-444444444444';
   const u3 = '55555555-5555-4555-8555-555555555555';
   const u4 = '14141414-1414-4141-8141-141414141414';
+  const u5 = '17171717-1717-4171-8171-171717171717';
+  const u6 = '18181818-1818-4181-8181-181818181818';
   const t1 = '66666666-6666-4666-8666-666666666666';
   const t2 = '77777777-7777-4777-8777-777777777777';
+  const t3 = '19191919-1919-4191-8191-191919191919';
   const c1 = '88888888-8888-4888-8888-888888888888';
   const c2 = '99999999-9999-4999-8999-999999999999';
-  const { year, month } = currentYearMonth();
+  const c3 = '20202020-2020-4202-8202-202020202020';
+  const { year } = currentYearMonth();
+  const today = todayInTimeZone(TZ);
+  const endingSoon = addDaysIso(today, 18);
 
   const db: LocalDatabase = {
-    version: 2,
+    version: 3,
     profile: {
       userId: 'local-user',
       accountId: 'local-account',
@@ -327,7 +527,7 @@ function buildSeedDb(): LocalDatabase {
             id: 'note-seed-1',
             text: 'Kombi bakımı planlandı',
             done: false,
-            createdAt: `${year}-01-12T09:00:00.000Z`,
+            createdAt: `${seedMonthDate(0, 12)}T09:00:00.000Z`,
           },
         ],
       },
@@ -353,9 +553,47 @@ function buildSeedDb(): LocalDatabase {
             id: 'note-seed-2',
             text: 'Vitrin camı değişimi',
             done: false,
-            createdAt: `${year}-02-02T09:00:00.000Z`,
+            createdAt: `${seedMonthDate(1, 2)}T09:00:00.000Z`,
           },
         ],
+      },
+      {
+        id: p5,
+        name: 'Beşiktaş Daire',
+        city: 'İstanbul',
+        district: 'Beşiktaş',
+        ageYears: 9,
+        version: 1,
+        addressLine: 'Sinanpaşa Mah. Şair Nedim Cad. No: 6',
+        kind: 'apartment',
+        status: 'vacant',
+        monthlyRentMinor: 24_000_00,
+        duesMinor: 1_800_00,
+        depositMinor: 48_000_00,
+        paymentDay: 1,
+        notes: 'Boyası yeni bitti, ilan hazır.',
+        tenantId: null,
+        tenantName: null,
+        maintenanceNotes: [],
+      },
+      {
+        id: p6,
+        name: 'Muratpaşa Daire',
+        city: 'Antalya',
+        district: 'Muratpaşa',
+        ageYears: 6,
+        version: 1,
+        addressLine: 'Fener Mah. Bülent Ecevit Bul. No: 42',
+        kind: 'apartment',
+        status: 'rented',
+        monthlyRentMinor: 19_500_00,
+        duesMinor: 750_00,
+        depositMinor: 39_000_00,
+        paymentDay: 7,
+        notes: '',
+        tenantId: t3,
+        tenantName: 'Zeynep Kaya',
+        maintenanceNotes: [],
       },
     ],
     units: [
@@ -363,6 +601,8 @@ function buildSeedDb(): LocalDatabase {
       { id: u2, propertyId: p2, unitNumber: 'Daire 7', occupancyStatus: 'vacant', version: 1 },
       { id: u3, propertyId: p3, unitNumber: 'Blok B / 12', occupancyStatus: 'occupied', version: 1 },
       { id: u4, propertyId: p4, unitNumber: 'Dükkan', occupancyStatus: 'vacant', version: 1 },
+      { id: u5, propertyId: p5, unitNumber: 'Daire 6', occupancyStatus: 'vacant', version: 1 },
+      { id: u6, propertyId: p6, unitNumber: 'Daire 4', occupancyStatus: 'occupied', version: 1 },
     ],
     tenants: [
       {
@@ -384,10 +624,22 @@ function buildSeedDb(): LocalDatabase {
         version: 1,
         email: 'mehmet@ornek.local',
         startDate: `${year - 1}-06-01`,
-        endDate: null,
+        endDate: endingSoon,
         propertyId: p3,
         propertyName: 'Çankaya Daire',
         monthlyRentMinor: 22_000_00,
+      },
+      {
+        id: t3,
+        fullName: 'Zeynep Kaya',
+        phone: '+90 534 000 55 66',
+        version: 1,
+        email: 'zeynep@ornek.local',
+        startDate: seedMonthDate(8, 1),
+        endDate: null,
+        propertyId: p6,
+        propertyName: 'Muratpaşa Daire',
+        monthlyRentMinor: 19_500_00,
       },
     ],
     contracts: [
@@ -403,6 +655,8 @@ function buildSeedDb(): LocalDatabase {
         paymentDay: 5,
         lifecycleStatus: 'active',
         version: 1,
+        increaseMonth: 1,
+        lastIncreaseYearMonth: seedMonthDate(3, 1).slice(0, 7),
       },
       {
         id: c2,
@@ -410,33 +664,145 @@ function buildSeedDb(): LocalDatabase {
         tenancyId: t2,
         tenantId: t2,
         startDate: `${year - 1}-06-01`,
-        endDate: null,
+        endDate: endingSoon,
         monthlyRentMinor: 22_000_00,
         currency: 'TRY',
         paymentDay: 10,
         lifecycleStatus: 'active',
         version: 1,
+        increaseMonth: 6,
+      },
+      {
+        id: c3,
+        unitId: u6,
+        tenancyId: t3,
+        tenantId: t3,
+        startDate: seedMonthDate(8, 1),
+        endDate: null,
+        monthlyRentMinor: 19_500_00,
+        currency: 'TRY',
+        paymentDay: 7,
+        lifecycleStatus: 'active',
+        version: 1,
+        increaseMonth: Number.parseInt(seedMonthDate(8, 1).slice(5, 7), 10),
       },
     ],
     rentPeriods: [
-      {
-        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      ...buildSeedHistory({
         contractId: c1,
-        dueDate: dueDateForMonth(year, month, 5),
+        startDate: `${year - 1}-01-01`,
+        paymentDay: 5,
         amountMinor: 18_500_00,
-        currency: 'TRY',
-        paymentStatus: 'paid',
-        paidAmountMinor: 18_500_00,
-        version: 1,
+        currentStatus: 'paid',
+        partialMonthsAgo: 2,
+      }),
+      ...buildSeedHistory({
+        contractId: c2,
+        startDate: `${year - 1}-06-01`,
+        paymentDay: 10,
+        amountMinor: 22_000_00,
+        currentStatus: 'pending',
+        pendingMonthsAgo: [1],
+      }),
+      ...buildSeedHistory({
+        contractId: c3,
+        startDate: seedMonthDate(8, 1),
+        paymentDay: 7,
+        amountMinor: 19_500_00,
+        currentStatus: 'paid',
+        partialMonthsAgo: 4,
+      }),
+    ],
+    expenses: [
+      {
+        id: 'exp-seed-1',
+        propertyId: p1,
+        category: 'Bakım',
+        title: 'Kombi bakımı',
+        amountMinor: 2_500_00,
+        date: seedMonthDate(2, 15),
+        note: 'Yıllık bakım',
       },
       {
-        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-        contractId: c2,
-        dueDate: dueDateForMonth(year, month, 10),
-        amountMinor: 22_000_00,
-        currency: 'TRY',
-        paymentStatus: 'pending',
-        version: 1,
+        id: 'exp-seed-2',
+        propertyId: p4,
+        category: 'Tadilat',
+        title: 'Vitrin yenileme',
+        amountMinor: 18_000_00,
+        date: seedMonthDate(1, 10),
+        note: 'Devam ediyor',
+      },
+      {
+        id: 'exp-seed-3',
+        propertyId: p1,
+        category: 'Sigorta',
+        title: 'DASK poliçesi',
+        amountMinor: 1_850_00,
+        date: seedMonthDate(5, 8),
+        note: 'Yıllık yenileme',
+      },
+      {
+        id: 'exp-seed-4',
+        propertyId: p3,
+        category: 'Vergi',
+        title: 'Emlak vergisi 2. taksit',
+        amountMinor: 3_200_00,
+        date: seedMonthDate(4, 20),
+        note: '',
+      },
+      {
+        id: 'exp-seed-5',
+        propertyId: p6,
+        category: 'Bakım',
+        title: 'Klima bakımı',
+        amountMinor: 1_400_00,
+        date: seedMonthDate(3, 12),
+        note: 'Sezon öncesi',
+      },
+      {
+        id: 'exp-seed-6',
+        propertyId: p4,
+        category: 'Tadilat',
+        title: 'Zemin kaplama',
+        amountMinor: 9_500_00,
+        date: seedMonthDate(0, 6),
+        note: 'Bu ay',
+      },
+      {
+        id: 'exp-seed-7',
+        propertyId: p2,
+        category: 'Diğer',
+        title: 'İlan fotoğraf çekimi',
+        amountMinor: 1_200_00,
+        date: seedMonthDate(0, 4),
+        note: 'Boş daire',
+      },
+      {
+        id: 'exp-seed-8',
+        propertyId: p3,
+        category: 'Bakım',
+        title: 'Asansör aidat farkı',
+        amountMinor: 950_00,
+        date: seedMonthDate(6, 18),
+        note: '',
+      },
+      {
+        id: 'exp-seed-9',
+        propertyId: p1,
+        category: 'Vergi',
+        title: 'Emlak vergisi 1. taksit',
+        amountMinor: 2_750_00,
+        date: seedMonthDate(8, 16),
+        note: '',
+      },
+      {
+        id: 'exp-seed-10',
+        propertyId: p6,
+        category: 'Sigorta',
+        title: 'Konut sigortası',
+        amountMinor: 1_650_00,
+        date: seedMonthDate(7, 9),
+        note: '',
       },
     ],
   };
@@ -447,7 +813,12 @@ function buildSeedDb(): LocalDatabase {
 function parseDb(raw: string): LocalDatabase | null {
   try {
     const parsed = JSON.parse(raw) as LocalDatabase;
-    if ((parsed?.version !== 1 && parsed?.version !== 2) || !parsed.profile) return null;
+    if (
+      (parsed?.version !== 1 && parsed?.version !== 2 && parsed?.version !== 3) ||
+      !parsed.profile
+    ) {
+      return null;
+    }
     return {
       version: parsed.version,
       profile: parsed.profile,
@@ -456,6 +827,11 @@ function parseDb(raw: string): LocalDatabase | null {
       tenants: Array.isArray(parsed.tenants) ? parsed.tenants : [],
       contracts: Array.isArray(parsed.contracts) ? parsed.contracts : [],
       rentPeriods: Array.isArray(parsed.rentPeriods) ? parsed.rentPeriods : [],
+      expenses: Array.isArray(parsed.expenses)
+        ? parsed.expenses
+            .map((row) => normalizeExpense(row))
+            .filter((row): row is ExpenseRecord => row !== null)
+        : [],
     };
   } catch {
     return null;
@@ -506,6 +882,35 @@ function findPeriodForMonth(
   );
 }
 
+function increaseMonthOf(contract: ContractRecord): number {
+  if (Number.isFinite(contract.increaseMonth) && (contract.increaseMonth ?? 0) >= 1) {
+    return Math.min(12, Math.max(1, Math.round(contract.increaseMonth as number)));
+  }
+  const start = parseYearMonth(contract.startDate);
+  return start?.month ?? 1;
+}
+
+function amountForNewPeriod(
+  db: LocalDatabase,
+  contract: ContractRecord,
+  year: number,
+  month: number,
+): number {
+  const key = yearMonthKey(year, month);
+  if (contract.rentEffectiveFrom && key < contract.rentEffectiveFrom) {
+    const previous = db.rentPeriods
+      .filter((period) => {
+        if (period.contractId !== contract.id || period.paymentStatus === 'cancelled') return false;
+        const parsed = parseYearMonth(period.dueDate);
+        if (!parsed) return false;
+        return yearMonthKey(parsed.year, parsed.month) < contract.rentEffectiveFrom!;
+      })
+      .sort((a, b) => b.dueDate.localeCompare(a.dueDate))[0];
+    if (previous) return previous.amountMinor;
+  }
+  return contract.monthlyRentMinor;
+}
+
 function syncPendingPeriod(
   period: RentPeriodRecord,
   contract: ContractRecord,
@@ -513,8 +918,11 @@ function syncPendingPeriod(
   month: number,
 ): void {
   if (period.paymentStatus !== 'pending') return;
-  period.amountMinor = contract.monthlyRentMinor;
   period.dueDate = dueDateForMonth(year, month, contract.paymentDay);
+  if (contract.rentEffectiveFrom && yearMonthKey(year, month) < contract.rentEffectiveFrom) {
+    return;
+  }
+  period.amountMinor = contract.monthlyRentMinor;
 }
 
 function ensurePeriodForMonth(
@@ -532,7 +940,7 @@ function ensurePeriodForMonth(
     id: newId(),
     contractId: contract.id,
     dueDate: dueDateForMonth(year, month, contract.paymentDay),
-    amountMinor: contract.monthlyRentMinor,
+    amountMinor: amountForNewPeriod(db, contract, year, month),
     currency: contract.currency,
     paymentStatus: 'pending',
     version: 1,
@@ -597,6 +1005,8 @@ function syncDerivedFields(db: LocalDatabase): void {
     const contract = activeContractForUnit(db, unit.id);
     if (contract) {
       const tenant = db.tenants.find((row) => row.id === contract.tenantId && !row.archived);
+      contract.increaseMonth = increaseMonthOf(contract);
+      if (tenant?.endDate && !contract.endDate) contract.endDate = tenant.endDate;
       property.tenantId = tenant?.id ?? contract.tenantId;
       property.tenantName = tenant?.fullName ?? null;
       property.monthlyRentMinor = contract.monthlyRentMinor;
@@ -669,7 +1079,12 @@ function migrateDb(db: LocalDatabase): LocalDatabase {
   if (db.version === 1) {
     migrateLegacyUnits(db);
   }
-  db.version = 2;
+  db.expenses = Array.isArray(db.expenses)
+    ? db.expenses
+        .map((row) => normalizeExpense(row))
+        .filter((row): row is ExpenseRecord => row !== null)
+    : [];
+  db.version = 3;
   syncDerivedFields(db);
   return db;
 }
@@ -810,6 +1225,14 @@ function computePanel(db: LocalDatabase): PanelSummary {
       dueOrEventDate: null,
     });
   }
+  for (const alert of collectLifecycleAlerts(db, today)) {
+    priorityCards.push({
+      kind: alert.kind,
+      title: alert.title,
+      subtitle: alert.subtitle,
+      dueOrEventDate: alert.dueOrEventDate,
+    });
+  }
 
   return {
     totalProperties: properties.length,
@@ -823,7 +1246,7 @@ function computePanel(db: LocalDatabase): PanelSummary {
       expectedMinor > 0 ? [{ currency: 'TRY', amountMinor: expectedMinor }] : [],
     monthlyRecordedRent:
       recordedMinor > 0 ? [{ currency: 'TRY', amountMinor: recordedMinor }] : [],
-    priorityCards: priorityCards.slice(0, 10),
+    priorityCards: priorityCards.slice(0, 20),
     disclaimer: 'Veriler yalnızca bu cihazda saklanır.',
   };
 }
@@ -891,6 +1314,7 @@ function assignTenantInternal(
       paymentDay: property.paymentDay,
       lifecycleStatus: 'active',
       version: 1,
+      increaseMonth: parseYearMonth(start)?.month ?? 1,
     };
     db.contracts.push(contract);
   } else {
@@ -1076,7 +1500,10 @@ export async function updateLocalProperty(
 
     const contract = activeContractForProperty(db, row.id);
     if (contract) {
-      if (input.monthlyRentMinor !== undefined) contract.monthlyRentMinor = row.monthlyRentMinor;
+      if (input.monthlyRentMinor !== undefined) {
+        contract.monthlyRentMinor = row.monthlyRentMinor;
+        contract.rentEffectiveFrom = null;
+      }
       if (input.paymentDay !== undefined) contract.paymentDay = row.paymentDay;
       contract.version += 1;
       ensureCurrentPeriod(db, contract);
@@ -1103,6 +1530,7 @@ export async function archiveLocalProperty(id: string, _version: number): Promis
     }
     db.units = db.units.filter((unit) => unit.propertyId !== id);
     db.properties = db.properties.filter((property) => property.id !== id);
+    db.expenses = db.expenses.filter((expense) => expense.propertyId !== id);
     for (const tenant of db.tenants) {
       if (tenant.propertyId === id || tenant.id === row.tenantId) {
         tenant.propertyId = null;
@@ -1183,6 +1611,87 @@ export async function deleteLocalMaintenanceNote(
   });
 }
 
+export async function listLocalExpenses(propertyId: string): Promise<ExpenseRecord[]> {
+  const db = await ensureLocalDatabase();
+  const property = db.properties.find((row) => row.id === propertyId && !row.archived);
+  if (!property) throw new Error('Mülk bulunamadı.');
+  return db.expenses
+    .filter((row) => row.propertyId === propertyId)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+}
+
+export async function createLocalExpense(input: {
+  propertyId: string;
+  category: ExpenseCategory;
+  title: string;
+  amountMinor: number;
+  date: string;
+  note?: string;
+}): Promise<ExpenseRecord> {
+  return withDb((db) => {
+    const property = db.properties.find((row) => row.id === input.propertyId && !row.archived);
+    if (!property) throw new Error('Mülk bulunamadı.');
+    const title = input.title.trim();
+    if (!title) throw new Error('Gider başlığı boş olamaz.');
+    if (!Number.isFinite(input.amountMinor) || input.amountMinor <= 0) {
+      throw new Error('Gider tutarı geçersiz.');
+    }
+    const date = input.date.trim();
+    if (!isValidCalendarDate(date)) throw new Error('Gider tarihi geçersiz. Örnek: 2026-03-15');
+    const row: ExpenseRecord = {
+      id: newId(),
+      propertyId: property.id,
+      category: asExpenseCategory(input.category),
+      title,
+      amountMinor: Math.round(input.amountMinor),
+      date,
+      note: input.note?.trim() ?? '',
+    };
+    db.expenses.push(row);
+    return row;
+  });
+}
+
+export async function deleteLocalExpense(expenseId: string): Promise<void> {
+  await withDb((db) => {
+    db.expenses = db.expenses.filter((row) => row.id !== expenseId);
+  });
+}
+
+export async function getLocalPaymentReceipt(periodId: string): Promise<PaymentReceipt> {
+  const db = await ensureLocalDatabase();
+  syncDerivedFields(db);
+  const period = db.rentPeriods.find((row) => row.id === periodId);
+  if (!period) throw new Error('Kira dönemi bulunamadı.');
+  if (period.paymentStatus !== 'paid' && period.paymentStatus !== 'partial') {
+    throw new Error('Makbuz yalnızca ödenmiş veya kısmi ödenmiş dönemler için oluşturulur.');
+  }
+  const contract = db.contracts.find((row) => row.id === period.contractId);
+  const unit = contract ? db.units.find((row) => row.id === contract.unitId) : undefined;
+  const property = unit
+    ? db.properties.find((row) => row.id === unit.propertyId)
+    : undefined;
+  const tenant = contract
+    ? db.tenants.find((row) => row.id === contract.tenantId)
+    : undefined;
+  const paidAmountMinor = collectedAmountMinor(period);
+  return {
+    periodId: period.id,
+    receiptNo: receiptNumber(period),
+    date: period.paidAt ?? todayInTimeZone(TZ),
+    propertyName: property?.name ?? 'Mülk',
+    propertyAddress: property
+      ? `${property.addressLine}, ${property.district} / ${property.city}`
+      : '—',
+    tenantName: tenant?.fullName ?? property?.tenantName ?? 'Kiracı',
+    monthLabel: monthLabelFromDueDate(period.dueDate),
+    paidAmountMinor,
+    remainingAmountMinor: remainingAmountMinor(period),
+    paymentStatus: period.paymentStatus,
+    currency: period.currency,
+  };
+}
+
 export async function getLocalPropertyRentStatus(propertyId: string): Promise<PropertyRentStatus> {
   const db = await ensureLocalDatabase();
   const property = db.properties.find((row) => row.id === propertyId && !row.archived);
@@ -1228,6 +1737,7 @@ export async function setLocalPropertyRentPaid(
     } else {
       period.paymentStatus = 'pending';
       period.paidAmountMinor = 0;
+      period.paidAt = null;
     }
     period.version += 1;
   });
@@ -1358,6 +1868,11 @@ export async function updateLocalTenant(
     } else if (row.propertyId) {
       const property = db.properties.find((item) => item.id === row.propertyId);
       if (property) property.tenantName = row.fullName;
+      const contract = property ? activeContractForProperty(db, property.id) : undefined;
+      if (contract && input.endDate !== undefined) {
+        contract.endDate = row.endDate;
+        contract.version += 1;
+      }
     }
     return row;
   });
@@ -1419,6 +1934,7 @@ export async function createLocalContract(input: {
       paymentDay: clampPaymentDay(input.paymentDay ?? 1),
       lifecycleStatus: 'active',
       version: 1,
+      increaseMonth: parseYearMonth(input.startDate)?.month ?? 1,
     };
     db.contracts.push(row);
     syncUnitOccupancy(db, input.unitId);
@@ -1443,9 +1959,15 @@ export async function updateLocalContract(
     const row = db.contracts.find((contract) => contract.id === id && !contract.archived);
     if (!row) throw new Error('Sözleşme bulunamadı.');
     if (row.version !== version) throw new Error('Kayıt başka bir işlemle güncellenmiş.');
-    if (input.startDate !== undefined) row.startDate = input.startDate;
+    if (input.startDate !== undefined) {
+      row.startDate = input.startDate;
+      row.increaseMonth = parseYearMonth(input.startDate)?.month ?? row.increaseMonth;
+    }
     if (input.endDate !== undefined) row.endDate = input.endDate;
-    if (input.monthlyRentMinor !== undefined) row.monthlyRentMinor = input.monthlyRentMinor;
+    if (input.monthlyRentMinor !== undefined) {
+      row.monthlyRentMinor = input.monthlyRentMinor;
+      row.rentEffectiveFrom = null;
+    }
     if (input.paymentDay !== undefined) row.paymentDay = clampPaymentDay(input.paymentDay);
     if (input.lifecycleStatus !== undefined) row.lifecycleStatus = input.lifecycleStatus;
     row.version += 1;
@@ -1509,6 +2031,7 @@ function applyRentCollection(period: RentPeriodRecord, collectedMinor?: number):
     throw new Error('Tahsilat tutarı geçersiz.');
   }
   const nextPaid = (period.paidAmountMinor ?? 0) + collected;
+  period.paidAt = todayInTimeZone(TZ);
   if (nextPaid >= period.amountMinor) {
     period.paymentStatus = 'paid';
     period.paidAmountMinor = period.amountMinor;
@@ -1543,9 +2066,182 @@ export async function revertLocalRentPeriodPayment(
     if (row.version !== version) throw new Error('Kayıt başka bir işlemle güncellenmiş.');
     row.paymentStatus = 'pending';
     row.paidAmountMinor = 0;
+    row.paidAt = null;
     row.version += 1;
     return row;
   });
+}
+
+function propertyForContract(db: LocalDatabase, contract: ContractRecord): PropertyRecord | undefined {
+  const unit = db.units.find((row) => row.id === contract.unitId);
+  return unit ? db.properties.find((row) => row.id === unit.propertyId && !row.archived) : undefined;
+}
+
+function contractEndDate(db: LocalDatabase, contract: ContractRecord): string | null {
+  if (contract.endDate) return contract.endDate;
+  const tenant = db.tenants.find((row) => row.id === contract.tenantId && !row.archived);
+  return tenant?.endDate ?? null;
+}
+
+function nextIncreaseYearMonth(contract: ContractRecord, today: string): string | null {
+  if (contract.lifecycleStatus !== 'active' || contract.archived) return null;
+  const current = parseYearMonth(today);
+  if (!current) return null;
+  if (contract.lastIncreaseYearMonth) {
+    const last = parseYearMonth(contract.lastIncreaseYearMonth);
+    if (last) {
+      const next = fromMonthIndex(monthIndex(last.year, last.month) + 12);
+      return yearMonthKey(next.year, next.month);
+    }
+  }
+  const increaseMonth = increaseMonthOf(contract);
+  let year = current.year;
+  if (yearMonthKey(current.year, current.month) > yearMonthKey(year, increaseMonth)) {
+    year += 1;
+  }
+  return yearMonthKey(year, increaseMonth);
+}
+
+function collectLifecycleAlerts(db: LocalDatabase, today: string): LifecycleAlert[] {
+  const alerts: LifecycleAlert[] = [];
+  for (const contract of db.contracts) {
+    if (contract.archived || contract.lifecycleStatus !== 'active') continue;
+    const property = propertyForContract(db, contract);
+    if (!property) continue;
+    const tenant = db.tenants.find((row) => row.id === contract.tenantId && !row.archived);
+    const tenantName = tenant?.fullName ?? property.tenantName ?? 'Kiracı';
+    const endDate = contractEndDate(db, contract);
+    if (endDate) {
+      const remaining = daysUntil(today, endDate);
+      if (Number.isFinite(remaining) && remaining >= 0 && remaining <= 30) {
+        alerts.push({
+          kind: 'contract_ending',
+          propertyId: property.id,
+          title: 'Sözleşme bitişi',
+          subtitle: `${tenantName} · ${property.name}`,
+          dueOrEventDate: endDate,
+        });
+      }
+    }
+    const nextIncrease = nextIncreaseYearMonth(contract, today);
+    if (nextIncrease) {
+      const firstDay = `${nextIncrease}-01`;
+      const until = daysUntil(today, firstDay);
+      const currentKey = today.slice(0, 7);
+      const arrived = currentKey >= nextIncrease;
+      const approaching = Number.isFinite(until) && until >= 0 && until <= 30;
+      if (arrived || approaching) {
+        alerts.push({
+          kind: 'rent_increase',
+          propertyId: property.id,
+          title: 'Kira artışı',
+          subtitle: `${tenantName} · ${property.name}`,
+          dueOrEventDate: firstDay,
+        });
+      }
+    }
+  }
+  return alerts;
+}
+
+function buildCalendarMonth(
+  db: LocalDatabase,
+  contract: ContractRecord,
+  year: number,
+  month: number,
+  today: string,
+): RentCalendarMonth {
+  const start = parseYearMonth(contract.startDate);
+  const current = parseYearMonth(today) ?? currentYearMonth();
+  const key = yearMonthKey(year, month);
+  const inRange =
+    (!start || monthIndex(year, month) >= monthIndex(start.year, start.month)) &&
+    monthIndex(year, month) <= monthIndex(current.year, current.month);
+  if (!inRange) {
+    return {
+      year,
+      month,
+      key,
+      periodId: null,
+      version: 0,
+      dueDate: null,
+      amountMinor: 0,
+      paidAmountMinor: 0,
+      paidAt: null,
+      paymentStatus: 'none',
+      displayStatus: 'none',
+    };
+  }
+  const period = ensurePeriodForMonth(db, contract, year, month);
+  const paymentStatus =
+    period.paymentStatus === 'paid' || period.paymentStatus === 'partial'
+      ? period.paymentStatus
+      : 'pending';
+  return {
+    year,
+    month,
+    key,
+    periodId: period.id,
+    version: period.version,
+    dueDate: period.dueDate,
+    amountMinor: period.amountMinor,
+    paidAmountMinor: period.paidAmountMinor ?? 0,
+    paidAt: period.paidAt ?? null,
+    paymentStatus,
+    displayStatus: calendarDisplayStatus(period, today),
+  };
+}
+
+function buildContractCalendar(db: LocalDatabase, contract: ContractRecord): ContractRentCalendar {
+  const today = todayInTimeZone(TZ);
+  const current = parseYearMonth(today) ?? currentYearMonth();
+  const months: RentCalendarMonth[] = [];
+  const fromIndex = monthIndex(current.year, current.month) - 11;
+  for (let index = fromIndex; index <= monthIndex(current.year, current.month); index += 1) {
+    const { year, month } = fromMonthIndex(index);
+    months.push(buildCalendarMonth(db, contract, year, month, today));
+  }
+  const property = propertyForContract(db, contract);
+  return {
+    contractId: contract.id,
+    propertyId: property?.id ?? null,
+    monthlyRentMinor: contract.monthlyRentMinor,
+    currency: contract.currency,
+    startDate: contract.startDate,
+    endDate: contractEndDate(db, contract),
+    increaseMonth: increaseMonthOf(contract),
+    nextIncreaseYearMonth: nextIncreaseYearMonth(contract, today),
+    months,
+  };
+}
+
+function applyAbsoluteRentStatus(
+  period: RentPeriodRecord,
+  status: 'paid' | 'partial' | 'pending',
+  paidAmountMinor?: number,
+): void {
+  if (period.paymentStatus === 'cancelled') {
+    throw new Error('İptal edilen kira dönemi güncellenemez.');
+  }
+  if (status === 'pending') {
+    period.paymentStatus = 'pending';
+    period.paidAmountMinor = 0;
+    period.paidAt = null;
+    return;
+  }
+  if (status === 'paid') {
+    period.paymentStatus = 'paid';
+    period.paidAmountMinor = period.amountMinor;
+    period.paidAt = todayInTimeZone(TZ);
+    return;
+  }
+  const collected = paidAmountMinor ?? 0;
+  if (!Number.isFinite(collected) || collected <= 0 || collected >= period.amountMinor) {
+    throw new Error('Kısmi tutar, kira bedelinden küçük ve 0’dan büyük olmalıdır.');
+  }
+  period.paymentStatus = 'partial';
+  period.paidAmountMinor = Math.round(collected);
+  period.paidAt = todayInTimeZone(TZ);
 }
 
 export async function getLocalPanelSummary(): Promise<PanelSummary> {
@@ -1553,6 +2249,105 @@ export async function getLocalPanelSummary(): Promise<PanelSummary> {
   syncDerivedFields(db);
   await persist(db, false);
   return computePanel(db);
+}
+
+export async function listLocalLifecycleAlerts(): Promise<LifecycleAlert[]> {
+  const db = await ensureLocalDatabase();
+  syncDerivedFields(db);
+  return collectLifecycleAlerts(db, todayInTimeZone(TZ));
+}
+
+export async function getLocalContractRentCalendar(contractId: string): Promise<ContractRentCalendar> {
+  const db = await ensureLocalDatabase();
+  const contract = db.contracts.find((row) => row.id === contractId && !row.archived);
+  if (!contract) throw new Error('Sözleşme bulunamadı.');
+  syncDerivedFields(db);
+  const calendar = buildContractCalendar(db, contract);
+  await persist(db, false);
+  return calendar;
+}
+
+export async function getLocalPropertyRentCalendar(
+  propertyId: string,
+): Promise<ContractRentCalendar | null> {
+  const db = await ensureLocalDatabase();
+  const contract = activeContractForProperty(db, propertyId);
+  if (!contract) return null;
+  syncDerivedFields(db);
+  const calendar = buildContractCalendar(db, contract);
+  await persist(db, false);
+  return calendar;
+}
+
+export async function setLocalContractRentMonthStatus(
+  contractId: string,
+  year: number,
+  month: number,
+  status: 'paid' | 'partial' | 'pending',
+  paidAmountMinor?: number,
+): Promise<ContractRentCalendar> {
+  await withDb((db) => {
+    const contract = db.contracts.find((row) => row.id === contractId && !row.archived);
+    if (!contract) throw new Error('Sözleşme bulunamadı.');
+    if (contract.lifecycleStatus !== 'active') throw new Error('Aktif sözleşme yok.');
+    const start = parseYearMonth(contract.startDate);
+    const current = currentYearMonth();
+    if (start && monthIndex(year, month) < monthIndex(start.year, start.month)) {
+      throw new Error('Sözleşme başlangıcından önceki ay güncellenemez.');
+    }
+    if (monthIndex(year, month) > monthIndex(current.year, current.month)) {
+      throw new Error('Gelecek ayın kira durumu güncellenemez.');
+    }
+    const period = ensurePeriodForMonth(db, contract, year, month);
+    applyAbsoluteRentStatus(period, status, paidAmountMinor);
+    period.version += 1;
+  });
+  return getLocalContractRentCalendar(contractId);
+}
+
+export async function applyLocalRentIncrease(
+  contractId: string,
+  input: { ratePercent: number; effectiveYearMonth: string },
+): Promise<ContractRentCalendar> {
+  await withDb((db) => {
+    const contract = db.contracts.find((row) => row.id === contractId && !row.archived);
+    if (!contract) throw new Error('Sözleşme bulunamadı.');
+    if (contract.lifecycleStatus !== 'active') throw new Error('Aktif sözleşme yok.');
+    const rate = input.ratePercent;
+    if (!Number.isFinite(rate) || rate <= 0) {
+      throw new Error('Artış oranı geçersiz.');
+    }
+    const effective = parseYearMonth(input.effectiveYearMonth);
+    if (!effective) throw new Error('Yürürlük ayı geçersiz.');
+    const effectiveKey = yearMonthKey(effective.year, effective.month);
+    const newRent = Math.round(contract.monthlyRentMinor * (1 + rate / 100));
+    if (newRent <= contract.monthlyRentMinor) {
+      throw new Error('Yeni kira mevcut kiradan büyük olmalıdır.');
+    }
+    contract.monthlyRentMinor = newRent;
+    contract.rentEffectiveFrom = effectiveKey;
+    contract.lastIncreaseYearMonth = effectiveKey;
+    contract.increaseMonth = effective.month;
+    contract.version += 1;
+    const property = propertyForContract(db, contract);
+    if (property) {
+      property.monthlyRentMinor = newRent;
+      property.version += 1;
+    }
+    const tenant = db.tenants.find((row) => row.id === contract.tenantId && !row.archived);
+    if (tenant) tenant.monthlyRentMinor = newRent;
+    for (const period of db.rentPeriods) {
+      if (period.contractId !== contract.id || period.paymentStatus !== 'pending') continue;
+      const parsed = parseYearMonth(period.dueDate);
+      if (!parsed) continue;
+      if (yearMonthKey(parsed.year, parsed.month) >= effectiveKey) {
+        period.amountMinor = newRent;
+        period.version += 1;
+      }
+    }
+    ensureCurrentPeriod(db, contract);
+  });
+  return getLocalContractRentCalendar(contractId);
 }
 
 export async function localGlobalSearch(query: string): Promise<SearchHit[]> {
@@ -1673,6 +2468,10 @@ export async function getLocalRentYieldReport(): Promise<RentYieldRow[]> {
         collectedYtdMinor += collectedAmountMinor(period);
       }
     }
+    const expensesYtdMinor = expensesForYear(db, year, property.id).reduce(
+      (sum, row) => sum + row.amountMinor,
+      0,
+    );
     rows.push({
       propertyId: property.id,
       propertyName: property.name,
@@ -1681,6 +2480,7 @@ export async function getLocalRentYieldReport(): Promise<RentYieldRow[]> {
       currentMonthlyRentMinor: property.monthlyRentMinor,
       currency: 'TRY',
       collectedYtdMinor,
+      expensesYtdMinor,
     });
   }
   return rows;
@@ -1695,6 +2495,7 @@ export async function getLocalYearlySummary(currency = 'TRY'): Promise<YearlyRen
     const prefix = `${year}-${pad2(month)}`;
     let expectedMinor = 0;
     let recordedMinor = 0;
+    let expensesMinor = 0;
     for (const period of db.rentPeriods) {
       if (period.paymentStatus === 'cancelled') continue;
       if (!period.dueDate.startsWith(prefix)) continue;
@@ -1708,22 +2509,57 @@ export async function getLocalYearlySummary(currency = 'TRY'): Promise<YearlyRen
         recordedMinor += collectedAmountMinor(period);
       }
     }
-    return { month, expectedMinor, recordedMinor };
+    for (const expense of expensesForYear(db, year)) {
+      if (expense.date.startsWith(prefix)) expensesMinor += expense.amountMinor;
+    }
+    return { month, expectedMinor, recordedMinor, expensesMinor };
   });
+  const totalRecordedMinor = months.reduce((sum, month) => sum + month.recordedMinor, 0);
+  const totalExpensesMinor = expensesForYear(db, year).reduce((sum, row) => sum + row.amountMinor, 0);
   return {
     year,
     currency,
     months,
     totalExpectedMinor: months.reduce((sum, month) => sum + month.expectedMinor, 0),
-    totalRecordedMinor: months.reduce((sum, month) => sum + month.recordedMinor, 0),
+    totalRecordedMinor,
+    totalExpensesMinor,
+    netProfitMinor: totalRecordedMinor - totalExpensesMinor,
     disclaimer: 'Yerel verilerden üretilmiş özet.',
   };
 }
 
 export async function exportLocalRentYield(format: 'csv' | 'json'): Promise<string> {
   const rows = await getLocalRentYieldReport();
-  if (format === 'json') return JSON.stringify({ items: rows }, null, 2);
-  const header = ['Mülk', 'Durum', 'Kiracı', 'Aylık kira', 'Yıllık tahsilat']
+  const yearly = await getLocalYearlySummary('TRY');
+  const db = await ensureLocalDatabase();
+  const expenses = expensesForYear(db, yearly.year).sort(
+    (a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, 'tr-TR'),
+  );
+  if (format === 'json') {
+    return JSON.stringify(
+      {
+        items: rows,
+        expenses,
+        yearly: {
+          year: yearly.year,
+          grossRentMinor: yearly.totalRecordedMinor,
+          totalExpensesMinor: yearly.totalExpensesMinor,
+          netProfitMinor: yearly.netProfitMinor,
+        },
+      },
+      null,
+      2,
+    );
+  }
+  const header = [
+    'Mülk',
+    'Durum',
+    'Kiracı',
+    'Aylık kira',
+    'Yıllık tahsilat',
+    'Yıllık gider',
+    'Net',
+  ]
     .map((cell) => sanitizeCsvCell(cell))
     .join(';');
   const body = rows
@@ -1736,10 +2572,37 @@ export async function exportLocalRentYield(format: 'csv' | 'json'): Promise<stri
           row.currentMonthlyRentMinor !== null ? formatMinorAsTlCsv(row.currentMonthlyRentMinor) : '',
         ),
         sanitizeCsvCell(formatMinorAsTlCsv(row.collectedYtdMinor)),
+        sanitizeCsvCell(formatMinorAsTlCsv(row.expensesYtdMinor)),
+        sanitizeCsvCell(formatMinorAsTlCsv(row.collectedYtdMinor - row.expensesYtdMinor)),
       ].join(';'),
     )
     .join('\n');
-  return `\uFEFF${header}\n${body}`;
+  const totals = [
+    sanitizeCsvCell('TOPLAM'),
+    '',
+    '',
+    '',
+    sanitizeCsvCell(formatMinorAsTlCsv(yearly.totalRecordedMinor)),
+    sanitizeCsvCell(formatMinorAsTlCsv(yearly.totalExpensesMinor)),
+    sanitizeCsvCell(formatMinorAsTlCsv(yearly.netProfitMinor)),
+  ].join(';');
+  const expenseHeader = ['Mülk', 'Kategori', 'Başlık', 'Tutar', 'Tarih', 'Not']
+    .map((cell) => sanitizeCsvCell(cell))
+    .join(';');
+  const expenseBody = expenses
+    .map((row) => {
+      const property = db.properties.find((item) => item.id === row.propertyId);
+      return [
+        sanitizeCsvCell(property?.name ?? ''),
+        sanitizeCsvCell(row.category),
+        sanitizeCsvCell(row.title),
+        sanitizeCsvCell(formatMinorAsTlCsv(row.amountMinor)),
+        sanitizeCsvCell(row.date),
+        sanitizeCsvCell(row.note),
+      ].join(';');
+    })
+    .join('\n');
+  return `\uFEFF${header}\n${body}\n${totals}\n\nGiderler\n${expenseHeader}\n${expenseBody}`;
 }
 
 export async function exportLocalDatabaseBackup(): Promise<string> {
@@ -1755,8 +2618,106 @@ export async function exportLocalDatabaseBackup(): Promise<string> {
       tenants: db.tenants,
       contracts: db.contracts,
       rentPeriods: db.rentPeriods,
+      expenses: db.expenses,
     },
     null,
     2,
   );
+}
+
+function propertyNameForContract(db: LocalDatabase, contract: ContractRecord): string {
+  return propertyForContract(db, contract)?.name ?? 'Mülk';
+}
+
+export async function listLocalActivity(limit = 12): Promise<ActivityEvent[]> {
+  const db = await ensureLocalDatabase();
+  syncDerivedFields(db);
+  const events: ActivityEvent[] = [];
+
+  for (const period of db.rentPeriods) {
+    if (period.paymentStatus !== 'paid' && period.paymentStatus !== 'partial') continue;
+    const contract = db.contracts.find((row) => row.id === period.contractId);
+    if (!contract) continue;
+    const property = propertyForContract(db, contract);
+    const tenant = db.tenants.find((row) => row.id === contract.tenantId);
+    const partial = period.paymentStatus === 'partial';
+    events.push({
+      id: `pay-${period.id}`,
+      at: period.paidAt ?? period.dueDate,
+      kind: partial ? 'partial' : 'payment',
+      title: partial ? 'Kısmi tahsilat' : 'Kira tahsilatı',
+      subtitle: `${tenant?.fullName ?? 'Kiracı'} · ${property?.name ?? propertyNameForContract(db, contract)} · ${monthLabelFromDueDate(period.dueDate)}`,
+      propertyId: property?.id ?? null,
+      amountMinor: collectedAmountMinor(period),
+    });
+  }
+
+  for (const expense of db.expenses) {
+    const property = db.properties.find((row) => row.id === expense.propertyId && !row.archived);
+    if (!property) continue;
+    events.push({
+      id: `exp-${expense.id}`,
+      at: expense.date,
+      kind: 'expense',
+      title: expense.title || 'Gider',
+      subtitle: `${property.name} · ${expense.category}`,
+      propertyId: property.id,
+      amountMinor: expense.amountMinor,
+    });
+  }
+
+  for (const property of activeProperties(db)) {
+    for (const note of property.maintenanceNotes) {
+      events.push({
+        id: `mnt-${note.id}`,
+        at: note.createdAt.slice(0, 10),
+        kind: 'maintenance',
+        title: note.done ? 'Bakım tamamlandı' : 'Bakım notu',
+        subtitle: `${property.name} · ${note.text}`,
+        propertyId: property.id,
+        amountMinor: null,
+      });
+    }
+  }
+
+  for (const contract of db.contracts) {
+    if (contract.archived) continue;
+    const property = propertyForContract(db, contract);
+    const tenant = db.tenants.find((row) => row.id === contract.tenantId);
+    events.push({
+      id: `ctr-${contract.id}`,
+      at: contract.startDate,
+      kind: 'contract',
+      title: 'Sözleşme başladı',
+      subtitle: `${tenant?.fullName ?? 'Kiracı'} · ${property?.name ?? 'Mülk'}`,
+      propertyId: property?.id ?? null,
+      amountMinor: contract.monthlyRentMinor,
+    });
+    if (contract.lastIncreaseYearMonth) {
+      events.push({
+        id: `inc-${contract.id}-${contract.lastIncreaseYearMonth}`,
+        at: `${contract.lastIncreaseYearMonth}-01`,
+        kind: 'increase',
+        title: 'Kira artışı',
+        subtitle: `${tenant?.fullName ?? 'Kiracı'} · ${property?.name ?? 'Mülk'}`,
+        propertyId: property?.id ?? null,
+        amountMinor: contract.monthlyRentMinor,
+      });
+    }
+  }
+
+  return events
+    .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+    .slice(0, Math.max(1, limit));
+}
+
+export async function getLocalDataHealth(): Promise<LocalDataHealth> {
+  const db = await ensureLocalDatabase();
+  syncDerivedFields(db);
+  return {
+    propertyCount: activeProperties(db).length,
+    tenantCount: activeTenants(db).filter((tenant) => tenant.propertyId).length,
+    periodCount: db.rentPeriods.filter((period) => period.paymentStatus !== 'cancelled').length,
+    expenseCount: db.expenses.length,
+  };
 }

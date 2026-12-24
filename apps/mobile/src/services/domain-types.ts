@@ -100,6 +100,32 @@ export interface SearchHit {
   tenantId?: string;
 }
 
+export type ExpenseCategory = 'Tadilat' | 'Bakım' | 'Vergi' | 'Sigorta' | 'Diğer';
+
+export interface ExpenseRecord {
+  id: string;
+  propertyId: string;
+  category: ExpenseCategory;
+  title: string;
+  amountMinor: number;
+  date: string;
+  note: string;
+}
+
+export interface PaymentReceipt {
+  periodId: string;
+  receiptNo: string;
+  date: string;
+  propertyName: string;
+  propertyAddress: string;
+  tenantName: string;
+  monthLabel: string;
+  paidAmountMinor: number;
+  remainingAmountMinor: number;
+  paymentStatus: 'paid' | 'partial';
+  currency: string;
+}
+
 export interface RentYieldRow {
   propertyId: string;
   propertyName: string;
@@ -108,15 +134,48 @@ export interface RentYieldRow {
   currentMonthlyRentMinor: number | null;
   currency: string | null;
   collectedYtdMinor: number;
+  expensesYtdMinor: number;
 }
 
 export interface YearlyRentSummary {
   year: number;
   currency: string;
-  months: { month: number; expectedMinor: number; recordedMinor: number }[];
+  months: {
+    month: number;
+    expectedMinor: number;
+    recordedMinor: number;
+    expensesMinor: number;
+  }[];
   totalExpectedMinor: number;
   totalRecordedMinor: number;
+  totalExpensesMinor: number;
+  netProfitMinor: number;
   disclaimer: string;
+}
+
+export type ActivityKind =
+  | 'payment'
+  | 'partial'
+  | 'expense'
+  | 'maintenance'
+  | 'contract'
+  | 'increase';
+
+export interface ActivityEvent {
+  id: string;
+  at: string;
+  kind: ActivityKind;
+  title: string;
+  subtitle: string;
+  propertyId: string | null;
+  amountMinor: number | null;
+}
+
+export interface LocalDataHealth {
+  propertyCount: number;
+  tenantCount: number;
+  periodCount: number;
+  expenseCount: number;
 }
 
 export interface LeaseContractDetail {
@@ -140,5 +199,42 @@ export interface RentPeriodSummary {
   currency: string;
   paymentStatus: 'pending' | 'paid' | 'partial' | 'cancelled';
   paidAmountMinor?: number;
+  paidAt?: string | null;
   version: number;
+}
+
+export type RentCalendarDisplayStatus = 'paid' | 'partial' | 'overdue' | 'pending' | 'none';
+
+export interface RentCalendarMonth {
+  year: number;
+  month: number;
+  key: string;
+  periodId: string | null;
+  version: number;
+  dueDate: string | null;
+  amountMinor: number;
+  paidAmountMinor: number;
+  paidAt: string | null;
+  paymentStatus: 'pending' | 'paid' | 'partial' | 'none';
+  displayStatus: RentCalendarDisplayStatus;
+}
+
+export interface ContractRentCalendar {
+  contractId: string;
+  propertyId: string | null;
+  monthlyRentMinor: number;
+  currency: string;
+  startDate: string;
+  endDate: string | null;
+  increaseMonth: number;
+  nextIncreaseYearMonth: string | null;
+  months: RentCalendarMonth[];
+}
+
+export interface LifecycleAlert {
+  kind: 'contract_ending' | 'rent_increase';
+  propertyId: string;
+  title: string;
+  subtitle: string;
+  dueOrEventDate: string | null;
 }

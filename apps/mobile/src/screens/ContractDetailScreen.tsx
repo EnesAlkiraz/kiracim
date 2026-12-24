@@ -4,6 +4,10 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatMoneyTr } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
+import { PaymentReceiptModal } from '../components/PaymentReceiptModal';
+import { ReceiptButton } from '../components/ReceiptButton';
+import { RentCalendar } from '../components/RentCalendar';
+import { RentIncreaseCard } from '../components/RentIncreaseCard';
 import { tr } from '../locales/tr';
 import {
   ApiClientError,
@@ -45,6 +49,7 @@ export function ContractDetailScreen(props: {
   const [periods, setPeriods] = useState<RentPeriodSummary[]>([]);
   const [rentInput, setRentInput] = useState('');
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
 
   async function reload(): Promise<void> {
     setErrorText(null);
@@ -143,6 +148,22 @@ export function ContractDetailScreen(props: {
               },
             ]}
           />
+          {detail.lifecycleStatus === 'active' ? (
+            <>
+              <RentCalendar
+                contractId={detail.id}
+                onChanged={() => {
+                  void reload();
+                }}
+              />
+              <RentIncreaseCard
+                contractId={detail.id}
+                onApplied={() => {
+                  void reload();
+                }}
+              />
+            </>
+          ) : null}
           <Text style={[typography.label, { color: colors.textSecondary }]}>
             {tr.local.rentPeriods}
           </Text>
@@ -176,6 +197,9 @@ export function ContractDetailScreen(props: {
                     </Text>
                   </Pressable>
                 ) : null}
+                {period.paymentStatus === 'paid' || period.paymentStatus === 'partial' ? (
+                  <ReceiptButton onPress={() => setReceiptPeriodId(period.id)} />
+                ) : null}
               </View>
             ))
           )}
@@ -199,6 +223,7 @@ export function ContractDetailScreen(props: {
           </Pressable>
         </>
       ) : null}
+      <PaymentReceiptModal periodId={receiptPeriodId} onClose={() => setReceiptPeriodId(null)} />
     </ScrollView>
   );
 }

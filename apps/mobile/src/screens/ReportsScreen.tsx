@@ -1,8 +1,9 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatMoneyTr, todayInTimeZone } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
+import { MonthlyCashflowChart } from '../components/MonthlyCashflowChart';
 import { tr } from '../locales/tr';
 import {
   ApiClientError,
@@ -14,6 +15,8 @@ import {
 } from '../services/api-client';
 import { useColors } from '../theme/useColors';
 import { downloadTextFile } from '../utils/download-text';
+import { yearlyReportHtml } from '../utils/print-yearly-report';
+import { printHtmlDocument } from '../utils/share-copy';
 import { layout, radius, shadow, space, typography } from '../theme/tokens';
 
 const MONTH_NAMES = [
@@ -75,6 +78,13 @@ export function ReportsScreen(props: {
     }
   }
 
+  function handlePrint(): void {
+    if (!yearly) return;
+    setExportInfo(null);
+    const printed = printHtmlDocument(yearlyReportHtml(yearly, yieldRows));
+    setExportInfo(printed ? tr.reports.printReady : tr.reports.printFailed);
+  }
+
   const remainingMinor = yearly
     ? Math.max(0, yearly.totalExpectedMinor - yearly.totalRecordedMinor)
     : 0;
@@ -105,6 +115,36 @@ export function ReportsScreen(props: {
           <Text style={[typography.label, { color: colors.textPrimary }]}>
             {tr.reports.yearlyTotals} ({yearly.year})
           </Text>
+          <View style={styles.totalRow}>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              {tr.reports.grossRentIncome}
+            </Text>
+            <Text style={[typography.body, { color: colors.textPrimary }]}>
+              {formatMoneyTr(yearly.totalRecordedMinor, yearly.currency as CurrencyCode)}
+            </Text>
+          </View>
+          <View style={styles.totalRow}>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              {tr.reports.totalExpenses}
+            </Text>
+            <Text style={[typography.body, { color: colors.textPrimary }]}>
+              {formatMoneyTr(yearly.totalExpensesMinor, yearly.currency as CurrencyCode)}
+            </Text>
+          </View>
+          <View style={styles.totalRow}>
+            <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.reports.netProfit}</Text>
+            <Text
+              style={[
+                typography.label,
+                {
+                  color:
+                    yearly.netProfitMinor < 0 ? colors.statusDangerFg : colors.statusSuccessFg,
+                },
+              ]}
+            >
+              {formatMoneyTr(yearly.netProfitMinor, yearly.currency as CurrencyCode)}
+            </Text>
+          </View>
           <View style={styles.totalRow}>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
               {tr.reports.yearlyExpected}
@@ -143,6 +183,25 @@ export function ReportsScreen(props: {
               ]}
             />
           </View>
+        </View>
+      ) : null}
+
+      {yearly ? (
+        <View
+          style={[
+            styles.card,
+            styles.cardChrome,
+            { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+          ]}
+        >
+          <Text style={[typography.label, { color: colors.textPrimary }]}>
+            {tr.reports.cashflowChart} ({yearly.year})
+          </Text>
+          <MonthlyCashflowChart
+            months={yearly.months}
+            currency={yearly.currency}
+            currentMonth={currentMonth}
+          />
         </View>
       ) : null}
 
@@ -254,13 +313,23 @@ export function ReportsScreen(props: {
           <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.reports.exportJson}</Text>
         </Pressable>
       </View>
+      {Platform.OS === 'web' ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={tr.reports.printReport}
+          onPress={() => handlePrint()}
+          style={[styles.exportBtn, { borderColor: colors.borderDefault, backgroundColor: colors.bgSurface }]}
+        >
+          <Text style={[typography.label, { color: colors.accentPrimary }]}>{tr.reports.printReport}</Text>
+        </Pressable>
+      ) : null}
       {exportInfo ? (
         <Text
           style={[
             typography.caption,
             {
               color:
-                exportInfo === tr.reports.exportUnsupported
+                exportInfo === tr.reports.exportUnsupported || exportInfo === tr.reports.printFailed
                   ? colors.statusWarningFg
                   : colors.statusSuccessFg,
             },

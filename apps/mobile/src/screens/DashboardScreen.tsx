@@ -4,14 +4,21 @@ import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatMoneyTr, parseMajorAmountToMinor, todayInTimeZone } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
+import { ActivityTimeline } from '../components/ActivityTimeline';
 import { EmptyState } from '../components/EmptyState';
 import { FormSheet } from '../components/FormSheet';
+import { PaymentReceiptModal } from '../components/PaymentReceiptModal';
+import { ReceiptButton } from '../components/ReceiptButton';
+import { ReminderActions } from '../components/ReminderActions';
 import { tr } from '../locales/tr';
 import {
   ApiClientError,
+  fetchActivityFeed,
+  fetchLocalDataHealth,
   fetchPanelSummary,
   getPropertyRentStatus,
   listContractsForUnit,
+  listLifecycleAlerts,
   listProperties,
   listRentPeriods,
   listTenants,
@@ -19,11 +26,15 @@ import {
   loadSampleAppData,
   markRentPeriodPaid,
   revertRentPeriodPayment,
+  type ActivityEvent,
+  type LifecycleAlert,
+  type LocalDataHealth,
   type PanelSummary,
   type PropertyRentStatus,
   type PropertySummary,
   type RentPeriodSummary,
 } from '../services/api-client';
+import { formatHealthLine } from '../utils/health-copy';
 import { useColors } from '../theme/useColors';
 import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
 import { formatDateTr, formatMonthYearTr } from '../utils/format-date';
@@ -37,6 +48,7 @@ import {
 interface OverdueItem {
   period: RentPeriodSummary;
   tenantName: string;
+  tenantPhone: string | null;
   propertyId: string;
   propertyName: string;
   unitLabel: string;
@@ -46,6 +58,7 @@ interface MonthRentRow {
   property: PropertySummary;
   status: PropertyRentStatus;
   badge: RentBadgeKind;
+  tenantPhone: string | null;
 }
 
 function formatMoneyList(rows: { currency: string; amountMinor: number }[]): string {
@@ -108,6 +121,7 @@ async function loadCollectableItems(): Promise<OverdueItem[]> {
           items.push({
             period,
             tenantName: tenant?.fullName ?? 'Kiracı',
+            tenantPhone: tenant?.phone ?? null,
             propertyId: property.id,
             propertyName: property.name,
             unitLabel: unit.unitNumber,
@@ -121,23 +135,34 @@ async function loadCollectableItems(): Promise<OverdueItem[]> {
 
 async function loadMonthRentRows(properties: PropertySummary[]): Promise<MonthRentRow[]> {
   const today = todayInTimeZone('Europe/Istanbul');
+  const tenants = await listTenants('');
   const rented = properties.filter((property) => property.status === 'rented');
   const rows = await Promise.all(
     rented.map(async (property) => {
       const status = await getPropertyRentStatus(property.id);
+      const tenant = property.tenantId
+        ? tenants.find((row) => row.id === property.tenantId)
+        : undefined;
       return {
         property,
         status,
         badge: rentBadgeKind(status, today),
+        tenantPhone: tenant?.phone ?? null,
       };
     }),
   );
   return rows.filter((row) => row.badge !== 'none');
 }
 
+function reminderMonthLabel(dueDate: string | null): string {
+  if (!dueDate) return tr.dashboard.thisMonthRent;
+  return formatMonthYearTr(dueDate, tr.dashboard.monthNames);
+}
+
 export function DashboardScreen(props: {
   onAddProperty: () => void;
   onOpenProperty?: (propertyId: string) => void;
+  onOpenReports?: () => void;
   refreshKey?: number;
 }): React.JSX.Element {
   const colors = useColors();
@@ -146,10 +171,14 @@ export function DashboardScreen(props: {
   const [collectable, setCollectable] = useState<OverdueItem[]>([]);
   const [monthRows, setMonthRows] = useState<MonthRentRow[]>([]);
   const [maintenanceAlerts, setMaintenanceAlerts] = useState<PropertySummary[]>([]);
+  const [lifecycleAlerts, setLifecycleAlerts] = useState<LifecycleAlert[]>([]);
+  const [activity, setActivity] = useState<ActivityEvent[]>([]);
+  const [health, setHealth] = useState<LocalDataHealth | null>(null);
   const [collectOpen, setCollectOpen] = useState(false);
   const [amountByPeriod, setAmountByPeriod] = useState<Record<string, string>>({});
   const [errorText, setErrorText] = useState<string | null>(null);
   const [infoText, setInfoText] = useState<string | null>(null);
+  const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
 
   function defaultAmounts(items: OverdueItem[]): Record<string, string> {
     const next: Record<string, string> = {};
@@ -162,10 +191,13 @@ export function DashboardScreen(props: {
   async function reload(): Promise<void> {
     setErrorText(null);
     try {
-      const [fresh, collectableRows, properties] = await Promise.all([
+      const [fresh, collectableRows, properties, lifecycle, activityRows, healthRow] = await Promise.all([
         fetchPanelSummary(),
         loadCollectableItems(),
         listProperties(''),
+        listLifecycleAlerts(),
+        fetchActivityFeed(8),
+        fetchLocalDataHealth(),
       ]);
       const today = todayInTimeZone('Europe/Istanbul');
       setPanel(fresh);
@@ -185,6 +217,9 @@ export function DashboardScreen(props: {
             property.status === 'renovation' || hasOpenMaintenance(property.maintenanceNotes),
         ),
       );
+      setLifecycleAlerts(lifecycle);
+      setActivity(activityRows);
+      setHealth(healthRow);
     } catch (err) {
       setErrorText(err instanceof ApiClientError ? err.message : tr.dashboard.loadError);
     }
@@ -330,7 +365,9 @@ export function DashboardScreen(props: {
             <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
               {tr.dashboard.collection}
             </Text>
-            <Text style={styles.heroAmount}>{formatMoneyList(panel.monthlyRecordedRent)}</Text>
+            <Text style={[styles.heroAmount, { color: colors.accentOnPrimary }]}>
+              {formatMoneyList(panel.monthlyRecordedRent)}
+            </Text>
             <View style={styles.progressHead}>
               <Text style={[typography.caption, { color: 'rgba(255,255,255,0.82)' }]}>
                 {formatMoneyList(panel.monthlyRecordedRent)} / {formatMoneyList(panel.monthlyExpectedRent)}
@@ -346,6 +383,26 @@ export function DashboardScreen(props: {
               />
             </View>
           </View>
+
+          {health ? (
+            <View
+              style={[
+                styles.healthCard,
+                styles.cardChrome,
+                { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+              ]}
+            >
+              <Text style={[typography.label, { color: colors.textPrimary }]}>
+                {tr.dashboard.healthTitle}
+              </Text>
+              <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                {formatHealthLine(tr.dashboard.healthLine, health)}
+              </Text>
+              <Text style={[typography.caption, { color: colors.textMuted }]}>
+                {tr.dashboard.healthHint}
+              </Text>
+            </View>
+          ) : null}
 
           <View style={styles.grid}>
             <KpiCard
@@ -413,6 +470,17 @@ export function DashboardScreen(props: {
                     {tr.dashboard.collectPayment}
                   </Text>
                 </Pressable>
+                <ReminderActions
+                  phone={item.tenantPhone}
+                  tenantName={item.tenantName}
+                  propertyName={item.propertyName}
+                  monthLabel={reminderMonthLabel(item.period.dueDate)}
+                  amountMinor={remaining}
+                  dueDate={item.period.dueDate}
+                />
+                {item.period.paymentStatus === 'partial' ? (
+                  <ReceiptButton onPress={() => setReceiptPeriodId(item.period.id)} />
+                ) : null}
               </Pressable>
             );
           })}
@@ -452,7 +520,59 @@ export function DashboardScreen(props: {
             );
           })}
 
-          {overdue.length === 0 && maintenanceAlerts.length === 0 ? (
+          {lifecycleAlerts.map((alert) => {
+            const ending = alert.kind === 'contract_ending';
+            const due = alert.dueOrEventDate;
+            const arrived = Boolean(due && due.slice(0, 7) <= today.slice(0, 7));
+            return (
+              <Pressable
+                key={`${alert.kind}-${alert.propertyId}-${alert.dueOrEventDate ?? ''}`}
+                accessibilityRole="button"
+                accessibilityLabel={`${alert.title}: ${alert.subtitle}`}
+                onPress={() => openProperty(alert.propertyId)}
+                style={[
+                  styles.alert,
+                  styles.cardChrome,
+                  styles.renovationCard,
+                  {
+                    backgroundColor: colors.bgSurface,
+                    borderColor: colors.borderDefault,
+                    borderLeftWidth: 4,
+                    borderLeftColor: ending ? colors.statusWarningFg : colors.accentPrimary,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.badge,
+                    {
+                      backgroundColor: ending ? colors.statusWarningBg : colors.statusInfoBg,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      typography.caption,
+                      { color: ending ? colors.statusWarningFg : colors.statusInfoFg },
+                    ]}
+                  >
+                    {ending ? tr.dashboard.contractEndingTitle : tr.dashboard.rentIncreaseTitle}
+                  </Text>
+                </View>
+                <Text style={[typography.label, { color: colors.textPrimary }]}>{alert.subtitle}</Text>
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  {ending
+                    ? tr.dashboard.contractEndingSubtitle
+                    : arrived
+                      ? tr.dashboard.rentIncreaseDue
+                      : tr.dashboard.rentIncreaseApproaching}
+                  {due ? ` · ${formatDateTr(due)}` : ''}
+                </Text>
+              </Pressable>
+            );
+          })}
+
+          {overdue.length === 0 && maintenanceAlerts.length === 0 && lifecycleAlerts.length === 0 ? (
             <EmptyState message={tr.dashboard.emptyCards} />
           ) : null}
 
@@ -473,38 +593,73 @@ export function DashboardScreen(props: {
             ) : (
               monthRows.map((row) => {
                 const tone = badgeColors(row.badge, colors);
+                const unpaid = row.badge === 'pending' || row.badge === 'overdue' || row.badge === 'partial';
+                const paidLike = row.badge === 'paid' || row.badge === 'partial';
                 return (
-                  <Pressable
+                  <View
                     key={row.property.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${row.property.name} ${rentBadgeLabel(row.badge)}`}
-                    onPress={() => openProperty(row.property.id)}
                     style={[styles.monthRow, { borderColor: colors.borderDefault }]}
                   >
-                    <View style={styles.flex}>
-                      <Text style={[typography.label, { color: colors.textPrimary }]}>
-                        {row.property.name}
-                      </Text>
-                      <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                        {row.property.tenantName ?? tr.reports.noTenant}
-                        {' · '}
-                        {formatMoneyTr(row.status.amountMinor, 'TRY')}
-                        {row.badge === 'partial'
-                          ? ` · ${tr.dashboard.remaining} ${formatMoneyTr(remainingStatusMinor(row.status), 'TRY')}`
-                          : ''}
-                      </Text>
-                    </View>
-                    <View style={[styles.rentBadge, { backgroundColor: tone.backgroundColor }]}>
-                      <Text style={[typography.caption, { color: tone.color }]}>
-                        {rentBadgeLabel(row.badge)}
-                      </Text>
-                    </View>
-                  </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${row.property.name} ${rentBadgeLabel(row.badge)}`}
+                      onPress={() => openProperty(row.property.id)}
+                      style={styles.monthMain}
+                    >
+                      <View style={styles.flex}>
+                        <Text style={[typography.label, { color: colors.textPrimary }]}>
+                          {row.property.name}
+                        </Text>
+                        <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                          {row.property.tenantName ?? tr.reports.noTenant}
+                          {' · '}
+                          {formatMoneyTr(row.status.amountMinor, 'TRY')}
+                          {row.badge === 'partial'
+                            ? ` · ${tr.dashboard.remaining} ${formatMoneyTr(remainingStatusMinor(row.status), 'TRY')}`
+                            : ''}
+                        </Text>
+                      </View>
+                      <View style={[styles.rentBadge, { backgroundColor: tone.backgroundColor }]}>
+                        <Text style={[typography.caption, { color: tone.color }]}>
+                          {rentBadgeLabel(row.badge)}
+                        </Text>
+                      </View>
+                    </Pressable>
+                    {unpaid ? (
+                      <ReminderActions
+                        phone={row.tenantPhone}
+                        tenantName={row.property.tenantName ?? 'Kiracı'}
+                        propertyName={row.property.name}
+                        monthLabel={reminderMonthLabel(row.status.dueDate)}
+                        amountMinor={remainingStatusMinor(row.status) || row.status.amountMinor}
+                        dueDate={row.status.dueDate ?? today}
+                      />
+                    ) : null}
+                    {paidLike && row.status.periodId ? (
+                      <ReceiptButton onPress={() => setReceiptPeriodId(row.status.periodId)} />
+                    ) : null}
+                  </View>
                 );
               })
             )}
           </View>
 
+          <View
+            style={[
+              styles.monthCard,
+              styles.cardChrome,
+              { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+            ]}
+          >
+            <Text style={[typography.label, { color: colors.textPrimary }]}>
+              {tr.dashboard.activityTitle}
+            </Text>
+            <ActivityTimeline events={activity} onOpenProperty={openProperty} />
+          </View>
+
+          <Text style={[typography.label, { color: colors.textSecondary }]}>
+            {tr.dashboard.quickActions}
+          </Text>
           <View style={styles.actions}>
             <Pressable
               accessibilityRole="button"
@@ -530,6 +685,38 @@ export function DashboardScreen(props: {
               <Ionicons name="cash-outline" size={18} color={colors.accentPrimary} />
               <Text style={[typography.label, { color: colors.accentPrimary }]}>
                 {tr.dashboard.collectPayment}
+              </Text>
+            </Pressable>
+          </View>
+          <View style={styles.actions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tr.dashboard.loadSample}
+              onPress={confirmLoadSample}
+              style={[
+                styles.actionBtn,
+                styles.actionGhost,
+                { borderColor: colors.borderDefault, backgroundColor: colors.bgSurface },
+              ]}
+            >
+              <Ionicons name="albums-outline" size={18} color={colors.accentPrimary} />
+              <Text style={[typography.label, { color: colors.accentPrimary }]}>
+                {tr.dashboard.loadSample}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tr.dashboard.openReports}
+              onPress={() => props.onOpenReports?.()}
+              style={[
+                styles.actionBtn,
+                styles.actionGhost,
+                { borderColor: colors.borderDefault, backgroundColor: colors.bgSurface },
+              ]}
+            >
+              <Ionicons name="stats-chart-outline" size={18} color={colors.accentPrimary} />
+              <Text style={[typography.label, { color: colors.accentPrimary }]}>
+                {tr.dashboard.openReports}
               </Text>
             </Pressable>
           </View>
@@ -616,25 +803,37 @@ export function DashboardScreen(props: {
                         {tr.dashboard.collectPayment}
                       </Text>
                     </Pressable>
+                    <ReminderActions
+                      phone={item.tenantPhone}
+                      tenantName={item.tenantName}
+                      propertyName={item.propertyName}
+                      monthLabel={reminderMonthLabel(item.period.dueDate)}
+                      amountMinor={remaining}
+                      dueDate={item.period.dueDate}
+                    />
                   </>
                 ) : null}
                 {item.period.paymentStatus === 'partial' || item.period.paymentStatus === 'paid' ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={tr.dashboard.revertPending}
-                    onPress={() => requestRevert(item)}
-                    style={[styles.alertBtn, { backgroundColor: colors.statusWarningBg }]}
-                  >
-                    <Text style={[typography.label, { color: colors.statusWarningFg }]}>
-                      {tr.dashboard.revertPending}
-                    </Text>
-                  </Pressable>
+                  <>
+                    <ReceiptButton onPress={() => setReceiptPeriodId(item.period.id)} />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={tr.dashboard.revertPending}
+                      onPress={() => requestRevert(item)}
+                      style={[styles.alertBtn, { backgroundColor: colors.statusWarningBg }]}
+                    >
+                      <Text style={[typography.label, { color: colors.statusWarningFg }]}>
+                        {tr.dashboard.revertPending}
+                      </Text>
+                    </Pressable>
+                  </>
                 ) : null}
               </View>
             );
           })
         )}
       </FormSheet>
+      <PaymentReceiptModal periodId={receiptPeriodId} onClose={() => setReceiptPeriodId(null)} />
     </ScrollView>
   );
 }
@@ -689,7 +888,6 @@ const styles = StyleSheet.create({
     fontSize: 32,
     lineHeight: 38,
     fontWeight: '700',
-    color: '#FFFFFF',
   },
   progressHead: {
     flexDirection: 'row',
@@ -761,10 +959,18 @@ const styles = StyleSheet.create({
     padding: space[4],
     gap: space[2],
   },
+  healthCard: {
+    borderRadius: radius.lg,
+    padding: space[4],
+    gap: space[1],
+  },
   monthRow: {
     minHeight: touchTarget.minHeight,
     borderTopWidth: 1,
     paddingTop: space[2],
+    gap: space[2],
+  },
+  monthMain: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: space[2],

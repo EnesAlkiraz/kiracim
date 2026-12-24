@@ -1,18 +1,22 @@
 import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { tr } from '../locales/tr';
 import {
   ApiClientError,
   exportLocalDataBackup,
+  fetchLocalDataHealth,
   loadSampleAppData,
   resetLocalAppData,
+  subscribeLocalData,
   updateAccountProfile,
   type AccountProfile,
+  type LocalDataHealth,
 } from '../services/api-client';
 import { useColors } from '../theme/useColors';
 import { downloadTextFile } from '../utils/download-text';
+import { formatHealthLine } from '../utils/health-copy';
 import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
 
 export function AccountScreen(props: {
@@ -28,6 +32,15 @@ export function AccountScreen(props: {
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<string | null>(null);
   const [dataFeedback, setDataFeedback] = useState<string | null>(null);
+  const [health, setHealth] = useState<LocalDataHealth | null>(null);
+
+  useEffect(() => {
+    const reloadHealth = (): void => {
+      void fetchLocalDataHealth().then(setHealth).catch(() => setHealth(null));
+    };
+    reloadHealth();
+    return subscribeLocalData(reloadHealth);
+  }, []);
 
   async function handleSaveProfile(): Promise<void> {
     const next = await updateAccountProfile({
@@ -160,6 +173,23 @@ export function AccountScreen(props: {
         ) : null}
       </View>
 
+      {health ? (
+        <View
+          style={[
+            styles.group,
+            styles.cardChrome,
+            styles.healthCard,
+            { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
+          ]}
+        >
+          <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.account.healthTitle}</Text>
+          <Text style={[typography.caption, { color: colors.textSecondary }]}>
+            {formatHealthLine(tr.account.healthLine, health)}
+          </Text>
+          <Text style={[typography.caption, { color: colors.textMuted }]}>{tr.account.healthHint}</Text>
+        </View>
+      ) : null}
+
       <Text style={[typography.caption, styles.groupLabel, { color: colors.textMuted }]}>
         {tr.account.dataTitle}
       </Text>
@@ -266,5 +296,9 @@ const styles = StyleSheet.create({
   feedback: {
     paddingHorizontal: space[4],
     paddingBottom: space[3],
+  },
+  healthCard: {
+    padding: space[4],
+    gap: space[1],
   },
 });
