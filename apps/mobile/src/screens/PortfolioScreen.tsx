@@ -5,7 +5,9 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { formatMoneyTr, parseMajorAmountToMinor, todayInTimeZone } from '@kiracim/shared';
 import { EmptyState } from '../components/EmptyState';
 import { FormSheet } from '../components/FormSheet';
+import { LocationPickerModal, LocationSelectRow } from '../components/LocationPickerModal';
 import { PropertyDetailSheet } from '../components/PropertyDetailSheet';
+import { listDistricts, listProvinces } from '../data/tr-locations';
 import { loadOfflineSnapshot, saveOfflineProperties } from '../services/offline-cache';
 import { tr } from '../locales/tr';
 import {
@@ -103,6 +105,8 @@ export function PortfolioScreen(props: {
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [district, setDistrict] = useState('');
+  const [locationPicker, setLocationPicker] = useState<'city' | 'district' | null>(null);
+  const [selectCityFirst, setSelectCityFirst] = useState(false);
   const [kind, setKind] = useState<PropertyKind>('apartment');
   const [status, setStatus] = useState<PropertyStatus>('vacant');
   const [rent, setRent] = useState('');
@@ -190,6 +194,8 @@ export function PortfolioScreen(props: {
     setAddress('');
     setCity('');
     setDistrict('');
+    setLocationPicker(null);
+    setSelectCityFirst(false);
     setKind('apartment');
     setStatus('vacant');
     setRent('');
@@ -347,7 +353,9 @@ export function PortfolioScreen(props: {
   }
 
   function requestLinkProperty(property: PropertySummary): void {
-    const current = editingTenantId ? tenants.find((item) => item.id === editingTenantId) : undefined;
+    const current = editingTenantId
+      ? tenants.find((item) => item.id === editingTenantId)
+      : undefined;
     const occupied = Boolean(property.tenantId && property.tenantId !== editingTenantId);
     const moving = Boolean(current?.propertyId && current.propertyId !== property.id);
     if (occupied || moving) {
@@ -604,7 +612,9 @@ export function PortfolioScreen(props: {
                         {item.tenantName ? ` · ${item.tenantName}` : ''}
                       </Text>
                       {rentTone ? (
-                        <View style={[styles.rentBadge, { backgroundColor: rentTone.backgroundColor }]}>
+                        <View
+                          style={[styles.rentBadge, { backgroundColor: rentTone.backgroundColor }]}
+                        >
                           <Text style={[typography.caption, { color: rentTone.color }]}>
                             {rentBadgeLabel(rentKind, true)}
                           </Text>
@@ -657,7 +667,9 @@ export function PortfolioScreen(props: {
                   onPress={() => setDetailTenant(item)}
                   style={styles.cardMain}
                 >
-                  <Text style={[typography.label, { color: colors.textPrimary }]}>{item.fullName}</Text>
+                  <Text style={[typography.label, { color: colors.textPrimary }]}>
+                    {item.fullName}
+                  </Text>
                   {item.phone ? (
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>
                       {item.phone}
@@ -702,7 +714,9 @@ export function PortfolioScreen(props: {
 
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={tab === 'properties' ? tr.portfolio.addProperty : tr.portfolio.addTenant}
+        accessibilityLabel={
+          tab === 'properties' ? tr.portfolio.addProperty : tr.portfolio.addTenant
+        }
         onPress={() => (tab === 'properties' ? openCreateProperty() : openCreateTenant())}
         style={[styles.fab, shadow.card, { backgroundColor: colors.accentPrimary }]}
       >
@@ -776,22 +790,36 @@ export function PortfolioScreen(props: {
           placeholderTextColor={colors.textMuted}
           style={[styles.input, inputStyle]}
         />
-        <TextInput
-          accessibilityLabel={tr.portfolio.city}
+        <LocationSelectRow
+          label={tr.portfolio.city}
           value={city}
-          onChangeText={setCity}
-          placeholder={tr.portfolio.city}
-          placeholderTextColor={colors.textMuted}
-          style={[styles.input, inputStyle]}
+          placeholder={tr.portfolio.selectCity}
+          disabled={!propertyFormReady}
+          onPress={() => {
+            setSelectCityFirst(false);
+            setLocationPicker('city');
+          }}
         />
-        <TextInput
-          accessibilityLabel={tr.portfolio.district}
+        <LocationSelectRow
+          label={tr.portfolio.district}
           value={district}
-          onChangeText={setDistrict}
-          placeholder={tr.portfolio.district}
-          placeholderTextColor={colors.textMuted}
-          style={[styles.input, inputStyle]}
+          placeholder={tr.portfolio.selectDistrict}
+          disabled={!propertyFormReady}
+          onPress={() => {
+            if (!city.trim()) {
+              setSelectCityFirst(true);
+              setLocationPicker('city');
+              return;
+            }
+            setSelectCityFirst(false);
+            setLocationPicker('district');
+          }}
         />
+        {selectCityFirst ? (
+          <Text style={[typography.caption, { color: colors.statusWarningFg }]}>
+            {tr.portfolio.selectCityFirst}
+          </Text>
+        ) : null}
         <View style={styles.chips}>
           {(['rented', 'vacant', 'renovation'] as const).map((value) => {
             const active = status === value;
@@ -873,7 +901,9 @@ export function PortfolioScreen(props: {
           placeholderTextColor={colors.textMuted}
           style={[styles.input, inputStyle]}
         />
-        <Text style={[typography.caption, { color: colors.textMuted }]}>{tr.portfolio.notesHint}</Text>
+        <Text style={[typography.caption, { color: colors.textMuted }]}>
+          {tr.portfolio.notesHint}
+        </Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tr.portfolio.save}
@@ -887,9 +917,36 @@ export function PortfolioScreen(props: {
             },
           ]}
         >
-          <Text style={[typography.label, { color: colors.accentOnPrimary }]}>{tr.portfolio.save}</Text>
+          <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+            {tr.portfolio.save}
+          </Text>
         </Pressable>
       </FormSheet>
+
+      <LocationPickerModal
+        visible={sheet === 'property' && locationPicker === 'city'}
+        title={tr.portfolio.selectCity}
+        items={listProvinces()}
+        selected={city}
+        onSelect={(value) => {
+          if (value !== city) setDistrict('');
+          setCity(value);
+          setSelectCityFirst(false);
+          setLocationPicker(null);
+        }}
+        onClose={() => setLocationPicker(null)}
+      />
+      <LocationPickerModal
+        visible={sheet === 'property' && locationPicker === 'district'}
+        title={tr.portfolio.selectDistrict}
+        items={listDistricts(city)}
+        selected={district}
+        onSelect={(value) => {
+          setDistrict(value);
+          setLocationPicker(null);
+        }}
+        onClose={() => setLocationPicker(null)}
+      />
 
       <FormSheet
         visible={sheet === 'tenant'}
@@ -981,7 +1038,9 @@ export function PortfolioScreen(props: {
                   { color: selected ? colors.accentOnSoft : colors.textPrimary },
                 ]}
               >
-                {property.tenantId ? `${property.name} (${tr.portfolio.occupiedTag})` : property.name}
+                {property.tenantId
+                  ? `${property.name} (${tr.portfolio.occupiedTag})`
+                  : property.name}
               </Text>
             </Pressable>
           );
@@ -992,7 +1051,9 @@ export function PortfolioScreen(props: {
           onPress={() => void saveTenant()}
           style={[styles.saveBtn, { backgroundColor: colors.accentPrimary }]}
         >
-          <Text style={[typography.label, { color: colors.accentOnPrimary }]}>{tr.portfolio.save}</Text>
+          <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+            {tr.portfolio.save}
+          </Text>
         </Pressable>
       </FormSheet>
 
@@ -1003,7 +1064,9 @@ export function PortfolioScreen(props: {
       >
         {detailTenant ? (
           <>
-            <Text style={[typography.titleMd, { color: colors.textPrimary }]}>{detailTenant.fullName}</Text>
+            <Text style={[typography.titleMd, { color: colors.textPrimary }]}>
+              {detailTenant.fullName}
+            </Text>
             <Text style={[typography.body, { color: colors.textSecondary }]}>
               {tr.portfolio.phone}: {detailTenant.phone ?? '—'}
             </Text>
@@ -1032,7 +1095,9 @@ export function PortfolioScreen(props: {
                 onPress={() => {
                   void openContractForProperty(detailTenant.propertyId as string).catch(
                     (err: unknown) =>
-                      setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+                      setErrorText(
+                        err instanceof ApiClientError ? err.message : tr.portfolio.loadError,
+                      ),
                   );
                 }}
                 style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
@@ -1048,7 +1113,9 @@ export function PortfolioScreen(props: {
               onPress={() => beginEditTenant(detailTenant)}
               style={[styles.saveBtn, { backgroundColor: colors.accentPrimary }]}
             >
-              <Text style={[typography.label, { color: colors.accentOnPrimary }]}>{tr.local.edit}</Text>
+              <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+                {tr.local.edit}
+              </Text>
             </Pressable>
             {detailTenant.propertyId ? (
               <Pressable
