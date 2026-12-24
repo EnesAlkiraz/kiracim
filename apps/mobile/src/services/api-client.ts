@@ -1,5 +1,11 @@
 import type { LoginInput, RegisterInput } from '@kiracim/shared';
 import { ApiClientError } from './api-errors';
+import {
+  isRemoteAuthEnabled,
+  signInWithEmail,
+  signOutCloud,
+  signUpWithEmail,
+} from './cloud-session';
 import type {
   AccountProfile,
   ActivityEvent,
@@ -125,10 +131,26 @@ export async function registerAccount(input: RegisterInput): Promise<{
   accountId: string;
   emailVerificationRequired: boolean;
 }> {
+  if (isRemoteAuthEnabled()) {
+    return wrap(async () => {
+      const result = await signUpWithEmail(input);
+      return {
+        userId: result.profile?.userId ?? '',
+        accountId: result.profile?.accountId ?? '',
+        emailVerificationRequired: result.verificationRequired,
+      };
+    });
+  }
   return wrap(() => registerLocalAccount(input));
 }
 
-export async function loginAccount(_input: LoginInput): Promise<StoredTokens> {
+export async function loginAccount(input: LoginInput): Promise<StoredTokens> {
+  if (isRemoteAuthEnabled()) {
+    return wrap(async () => {
+      await signInWithEmail(input);
+      return { accessToken: 'supabase', refreshToken: 'supabase' };
+    });
+  }
   await ensureLocalDatabase();
   return { accessToken: 'local', refreshToken: 'local' };
 }
@@ -138,7 +160,9 @@ export function refreshTokens(_refreshToken: string): Promise<StoredTokens> {
 }
 
 export async function logoutAccount(): Promise<void> {
-  /* Yerel kira verisi korunur; sunucu oturumu yok. */
+  if (isRemoteAuthEnabled()) {
+    await signOutCloud();
+  }
 }
 
 export async function fetchProfile(): Promise<AccountProfile> {

@@ -99,6 +99,7 @@ export const tr = {
     healthTitle: 'Yerel kayıt özeti',
     healthLine: '{{properties}} mülk · {{tenants}} kiracı · {{periods}} kira dönemi · {{expenses}} gider',
     healthHint: 'Veriler bu cihazda duruyor; sunucu bağlantısı yok.',
+    healthHintCloud: 'Veriler hesabınıza bağlı olarak bulutta saklanır.',
     contractEndingTitle: 'Sözleşme bitişi',
     contractEndingSubtitle: 'Sözleşme 30 gün içinde bitiyor',
     rentIncreaseTitle: 'Kira artışı',
@@ -390,5 +391,7 @@ export const tr = {
     healthTitle: 'Veri bütünlüğü',
     healthLine: '{{properties}} mülk · {{tenants}} kiracı · {{periods}} kira dönemi · {{expenses}} gider',
     healthHint: 'Kayıtlar yalnızca bu cihazda saklanır. Dışa aktarma ile yedek alabilirsiniz.',
+    healthHintCloud: 'Kayıtlar hesabınıza bağlıdır. Dışa aktarma ile yedek alabilirsiniz.',
+    cloudProfileTitle: 'Hesap Profili',
   },
 } as const;

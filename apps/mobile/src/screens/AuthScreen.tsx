@@ -10,10 +10,16 @@ import { parseDeepLink } from '../services/deep-linking';
 import { AccountScreen } from './AccountScreen';
 import { ContractDetailScreen } from './ContractDetailScreen';
 import { DashboardScreen } from './DashboardScreen';
+import { LoginScreen } from './LoginScreen';
 import { PortfolioScreen } from './PortfolioScreen';
 import { ReportsScreen } from './ReportsScreen';
 import { SearchScreen } from './SearchScreen';
 import { fetchProfile, subscribeLocalData, type AccountProfile } from '../services/api-client';
+import {
+  isRemoteAuthEnabled,
+  restoreCloudSession,
+  subscribeCloudAuth,
+} from '../services/cloud-session';
 import { ensureLocalDatabase } from '../services/local-data-store';
 import { useColors } from '../theme/useColors';
 import { space, typography } from '../theme/tokens';
@@ -29,6 +35,7 @@ const SECTION_TITLES: Record<AppSection, string> = {
 export function AuthScreen(): React.JSX.Element {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const remoteAuth = isRemoteAuthEnabled();
 
   const [initializing, setInitializing] = useState(true);
   const [profile, setProfile] = useState<AccountProfile | null>(null);
@@ -40,6 +47,12 @@ export function AuthScreen(): React.JSX.Element {
   const [dashboardKey, setDashboardKey] = useState(0);
   const [pendingPropertyId, setPendingPropertyId] = useState<string | null>(null);
   const [pendingTenantId, setPendingTenantId] = useState<string | null>(null);
+
+  const applyProfile = useCallback((me: AccountProfile) => {
+    setProfile(me);
+    setProfileName(me.fullName);
+    setProfileEmail(me.email);
+  }, []);
 
   const openContract = useCallback((contractId: string) => {
     setOpenContractId(contractId);
@@ -58,14 +71,30 @@ export function AuthScreen(): React.JSX.Element {
   async function loadLocalShell(): Promise<void> {
     await ensureLocalDatabase();
     const me = await fetchProfile();
-    setProfile(me);
-    setProfileName(me.fullName);
-    setProfileEmail(me.email);
+    applyProfile(me);
+  }
+
+  async function loadRemoteShell(): Promise<void> {
+    const me = await restoreCloudSession();
+    if (me) applyProfile(me);
+    else setProfile(null);
   }
 
   useEffect(() => {
-    void loadLocalShell().finally(() => setInitializing(false));
-  }, []);
+    const boot = remoteAuth ? loadRemoteShell() : loadLocalShell();
+    void boot.finally(() => setInitializing(false));
+  }, [remoteAuth]);
+
+  useEffect(() => {
+    if (!remoteAuth) return undefined;
+    return subscribeCloudAuth((signedIn) => {
+      if (!signedIn) {
+        setProfile(null);
+        setOpenContractId(null);
+        setSection('dashboard');
+      }
+    });
+  }, [remoteAuth]);
 
   useEffect(() => {
     return subscribeLocalData(() => {
@@ -79,107 +108,138 @@ export function AuthScreen(): React.JSX.Element {
     return () => sub.remove();
   }, [handleDeepLink]);
 
-  return (
-    <View style={[styles.safe, { backgroundColor: colors.bgCanvas }]}>
-      {initializing || !profile ? (
+  if (initializing) {
+    return (
+      <View style={[styles.safe, { backgroundColor: colors.bgCanvas }]}>
+        <View style={[styles.loading, { paddingTop: insets.top + space[6] }]}>
+          <Text style={[typography.body, { color: colors.textSecondary }]}>
+            {remoteAuth ? tr.auth.checkingSession : tr.local.loadingData}
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (remoteAuth && !profile) {
+    return (
+      <LoginScreen
+        onAuthenticated={(me) => {
+          applyProfile(me);
+          setDashboardKey((value) => value + 1);
+        }}
+      />
+    );
+  }
+
+  if (!profile) {
+    return (
+      <View style={[styles.safe, { backgroundColor: colors.bgCanvas }]}>
         <View style={[styles.loading, { paddingTop: insets.top + space[6] }]}>
           <Text style={[typography.body, { color: colors.textSecondary }]}>{tr.local.loadingData}</Text>
         </View>
-      ) : (
-        <View style={styles.shell}>
-          <AppHeader title={SECTION_TITLES[section]} />
-          <View style={styles.body}>
-            {section === 'dashboard' ? (
-              <DashboardScreen
-                refreshKey={dashboardKey}
-                onAddProperty={() => {
-                  setPendingAddProperty(true);
-                  setSection('portfolio');
-                }}
-                onOpenProperty={(propertyId) => {
-                  setPendingPropertyId(propertyId);
-                  setSection('portfolio');
-                }}
-                onOpenReports={() => setSection('reports')}
-              />
-            ) : null}
-            {section === 'search' ? (
-              <SearchScreen
-                refreshKey={dashboardKey}
-                onOpenContract={openContract}
-                onOpenProperty={(propertyId) => {
-                  setPendingPropertyId(propertyId);
-                  setSection('portfolio');
-                }}
-                onOpenTenant={(tenantId) => {
-                  setPendingTenantId(tenantId);
-                  setSection('portfolio');
-                }}
-              />
-            ) : null}
-            {section === 'reports' ? (
-              <ReportsScreen
-                refreshKey={dashboardKey}
-                onOpenProperty={(propertyId) => {
-                  setPendingPropertyId(propertyId);
-                  setSection('portfolio');
-                }}
-              />
-            ) : null}
-            {section === 'portfolio' ? (
-              <PortfolioScreen
-                onOpenContract={openContract}
-                refreshKey={dashboardKey}
-                openAddProperty={pendingAddProperty}
-                onAddPropertyConsumed={() => setPendingAddProperty(false)}
-                openPropertyId={pendingPropertyId}
-                openTenantId={pendingTenantId}
-                onOpenConsumed={() => {
-                  setPendingPropertyId(null);
-                  setPendingTenantId(null);
-                }}
-              />
-            ) : null}
-            {section === 'account' ? (
-              <AccountScreen
-                profile={profile}
-                profileName={profileName}
-                profileEmail={profileEmail}
-                onProfileName={setProfileName}
-                onProfileEmail={setProfileEmail}
-                onProfileSaved={(next) => {
-                  setProfile(next);
-                  setProfileName(next.fullName);
-                  setProfileEmail(next.email);
-                }}
-                onDataReset={async () => {
-                  await loadLocalShell();
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.safe, { backgroundColor: colors.bgCanvas }]}>
+      <View style={styles.shell}>
+        <AppHeader title={SECTION_TITLES[section]} />
+        <View style={styles.body}>
+          {section === 'dashboard' ? (
+            <DashboardScreen
+              refreshKey={dashboardKey}
+              onAddProperty={() => {
+                setPendingAddProperty(true);
+                setSection('portfolio');
+              }}
+              onOpenProperty={(propertyId) => {
+                setPendingPropertyId(propertyId);
+                setSection('portfolio');
+              }}
+              onOpenReports={() => setSection('reports')}
+            />
+          ) : null}
+          {section === 'search' ? (
+            <SearchScreen
+              refreshKey={dashboardKey}
+              onOpenContract={openContract}
+              onOpenProperty={(propertyId) => {
+                setPendingPropertyId(propertyId);
+                setSection('portfolio');
+              }}
+              onOpenTenant={(tenantId) => {
+                setPendingTenantId(tenantId);
+                setSection('portfolio');
+              }}
+            />
+          ) : null}
+          {section === 'reports' ? (
+            <ReportsScreen
+              refreshKey={dashboardKey}
+              onOpenProperty={(propertyId) => {
+                setPendingPropertyId(propertyId);
+                setSection('portfolio');
+              }}
+            />
+          ) : null}
+          {section === 'portfolio' ? (
+            <PortfolioScreen
+              onOpenContract={openContract}
+              refreshKey={dashboardKey}
+              openAddProperty={pendingAddProperty}
+              onAddPropertyConsumed={() => setPendingAddProperty(false)}
+              openPropertyId={pendingPropertyId}
+              openTenantId={pendingTenantId}
+              onOpenConsumed={() => {
+                setPendingPropertyId(null);
+                setPendingTenantId(null);
+              }}
+            />
+          ) : null}
+          {section === 'account' ? (
+            <AccountScreen
+              profile={profile}
+              profileName={profileName}
+              profileEmail={profileEmail}
+              onProfileName={setProfileName}
+              onProfileEmail={setProfileEmail}
+              onProfileSaved={(next) => {
+                applyProfile(next);
+              }}
+              onSignedOut={() => {
+                setProfile(null);
+                setOpenContractId(null);
+                setSection('dashboard');
+              }}
+              onDataReset={async () => {
+                if (remoteAuth) await loadRemoteShell();
+                else await loadLocalShell();
+                setDashboardKey((value) => value + 1);
+              }}
+            />
+          ) : null}
+          {openContractId ? (
+            <View style={[styles.contractOverlay, { backgroundColor: colors.bgCanvas }]}>
+              <ContractDetailScreen
+                contractId={openContractId}
+                onClose={() => {
+                  setOpenContractId(null);
                   setDashboardKey((value) => value + 1);
                 }}
               />
-            ) : null}
-            {openContractId ? (
-              <View style={[styles.contractOverlay, { backgroundColor: colors.bgCanvas }]}>
-                <ContractDetailScreen
-                  contractId={openContractId}
-                  onClose={() => {
-                    setOpenContractId(null);
-                    setDashboardKey((value) => value + 1);
-                  }}
-                />
-              </View>
-            ) : null}
-          </View>
-          <BottomTabBar
-            section={section}
-            onChange={(next) => {
-              setOpenContractId(null);
-              setSection(next);
-              if (next === 'dashboard') setDashboardKey((value) => value + 1);
-            }}
-          />
+            </View>
+          ) : null}
         </View>
-      )}
+        <BottomTabBar
+          section={section}
+          onChange={(next) => {
+            setOpenContractId(null);
+            setSection(next);
+            if (next === 'dashboard') setDashboardKey((value) => value + 1);
+          }}
+        />
+      </View>
     </View>
   );
 }

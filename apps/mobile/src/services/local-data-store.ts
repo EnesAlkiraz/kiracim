@@ -25,7 +25,7 @@ import type {
   UnitSummary,
   YearlyRentSummary,
 } from './domain-types';
-import { deleteAppStorageItem, getAppStorageItem, setAppStorageItem } from './local-app-storage';
+import { getAppStorageItem, setAppStorageItem } from './local-app-storage';
 
 const DB_KEY = 'kiracim_local_db_v1';
 const TZ = 'Europe/Istanbul';
@@ -43,14 +43,6 @@ export interface TenantRecord extends TenantSummary {
   archived?: boolean;
 }
 
-export interface ContractRecord extends LeaseContractDetail {
-  tenantId: string;
-  archived?: boolean;
-  increaseMonth?: number;
-  rentEffectiveFrom?: string | null;
-  lastIncreaseYearMonth?: string | null;
-}
-
 export interface RentPeriodRecord {
   id: string;
   contractId: string;
@@ -63,7 +55,7 @@ export interface RentPeriodRecord {
   version: number;
 }
 
-interface LocalDatabase {
+export interface LocalDatabase {
   version: 1 | 2 | 3;
   profile: AccountProfile;
   properties: PropertyRecord[];
@@ -73,6 +65,21 @@ interface LocalDatabase {
   rentPeriods: RentPeriodRecord[];
   expenses: ExpenseRecord[];
 }
+
+export interface CloudDataBridge {
+  storageSuffix: string;
+  pull: () => Promise<LocalDatabase | null>;
+  push: (db: LocalDatabase) => Promise<void>;
+}
+
+export interface ContractRecord extends LeaseContractDetail {
+  tenantId: string;
+  archived?: boolean;
+  increaseMonth?: number;
+  rentEffectiveFrom?: string | null;
+  lastIncreaseYearMonth?: string | null;
+}
+
 
 const EXPENSE_CATEGORIES: readonly ExpenseCategory[] = [
   'Tadilat',
@@ -111,6 +118,30 @@ type DataListener = () => void;
 let dbCache: LocalDatabase | null = null;
 let initPromise: Promise<LocalDatabase> | null = null;
 const listeners = new Set<DataListener>();
+let cloudBridge: CloudDataBridge | null = null;
+
+export function isCloudDataActive(): boolean {
+  return cloudBridge !== null;
+}
+
+export function setCloudDataBridge(bridge: CloudDataBridge | null): void {
+  cloudBridge = bridge;
+  dbCache = null;
+  initPromise = null;
+}
+
+function storageKey(): string {
+  return cloudBridge ? `${DB_KEY}:${cloudBridge.storageSuffix}` : DB_KEY;
+}
+
+function databaseHasPortfolio(db: LocalDatabase): boolean {
+  return (
+    db.properties.length > 0 ||
+    db.tenants.length > 0 ||
+    db.contracts.length > 0 ||
+    db.expenses.length > 0
+  );
+}
 
 function newId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -1091,23 +1122,94 @@ function migrateDb(db: LocalDatabase): LocalDatabase {
 
 async function persist(db: LocalDatabase, notify = true): Promise<void> {
   dbCache = db;
-  await setAppStorageItem(DB_KEY, JSON.stringify(db));
+  await setAppStorageItem(storageKey(), JSON.stringify(db));
+  if (cloudBridge) {
+    await cloudBridge.push(db);
+  }
   if (notify) notifyListeners();
+}
+
+async function loadLocalSnapshot(key: string): Promise<LocalDatabase | null> {
+  const raw = await getAppStorageItem(key);
+  if (!raw) return null;
+  const parsed = parseDb(raw);
+  return parsed ? migrateDb(parsed) : null;
 }
 
 export async function ensureLocalDatabase(): Promise<LocalDatabase> {
   if (dbCache) return dbCache;
   if (initPromise) return initPromise;
   initPromise = (async () => {
-    const raw = await getAppStorageItem(DB_KEY);
-    if (raw) {
-      const parsed = parseDb(raw);
-      if (parsed) {
-        const migrated = migrateDb(parsed);
-        dbCache = migrated;
-        await setAppStorageItem(DB_KEY, JSON.stringify(migrated));
-        return migrated;
+    if (cloudBridge) {
+      try {
+        const remote = await cloudBridge.pull();
+        if (remote && databaseHasPortfolio(remote)) {
+          const migrated = migrateDb(remote);
+          dbCache = migrated;
+          await setAppStorageItem(storageKey(), JSON.stringify(migrated));
+          return migrated;
+        }
+        if (remote) {
+          const userCache = await loadLocalSnapshot(storageKey());
+          if (userCache && databaseHasPortfolio(userCache)) {
+            dbCache = userCache;
+            try {
+              await cloudBridge.push(userCache);
+            } catch {
+              /* Çevrimdışı önbellek kullanılmaya devam eder. */
+            }
+            return userCache;
+          }
+          const anonymous = await loadLocalSnapshot(DB_KEY);
+          if (anonymous && databaseHasPortfolio(anonymous)) {
+            dbCache = anonymous;
+            await persist(anonymous, false);
+            return anonymous;
+          }
+          const emptyRemote = migrateDb(remote);
+          dbCache = emptyRemote;
+          await setAppStorageItem(storageKey(), JSON.stringify(emptyRemote));
+          return emptyRemote;
+        }
+      } catch {
+        const cached = await loadLocalSnapshot(storageKey());
+        if (cached) {
+          dbCache = cached;
+          return cached;
+        }
       }
+
+      const userCache = await loadLocalSnapshot(storageKey());
+      if (userCache) {
+        dbCache = userCache;
+        if (databaseHasPortfolio(userCache)) {
+          try {
+            await cloudBridge.push(userCache);
+          } catch {
+            /* Çevrimdışı önbellek kullanılmaya devam eder. */
+          }
+        }
+        return userCache;
+      }
+
+      const anonymous = await loadLocalSnapshot(DB_KEY);
+      if (anonymous && databaseHasPortfolio(anonymous)) {
+        dbCache = anonymous;
+        await persist(anonymous, false);
+        return anonymous;
+      }
+
+      const empty = buildEmptyDb();
+      dbCache = empty;
+      await setAppStorageItem(storageKey(), JSON.stringify(empty));
+      return empty;
+    }
+
+    const local = await loadLocalSnapshot(DB_KEY);
+    if (local) {
+      dbCache = local;
+      await setAppStorageItem(DB_KEY, JSON.stringify(local));
+      return local;
     }
     const empty = buildEmptyDb();
     dbCache = empty;
@@ -1119,7 +1221,7 @@ export async function ensureLocalDatabase(): Promise<LocalDatabase> {
 
 async function readStoredProfile(): Promise<AccountProfile | null> {
   if (dbCache?.profile) return dbCache.profile;
-  const raw = await getAppStorageItem(DB_KEY);
+  const raw = await getAppStorageItem(storageKey());
   if (!raw) return null;
   const parsed = parseDb(raw);
   return parsed?.profile ?? null;
@@ -1247,7 +1349,9 @@ function computePanel(db: LocalDatabase): PanelSummary {
     monthlyRecordedRent:
       recordedMinor > 0 ? [{ currency: 'TRY', amountMinor: recordedMinor }] : [],
     priorityCards: priorityCards.slice(0, 20),
-    disclaimer: 'Veriler yalnızca bu cihazda saklanır.',
+    disclaimer: cloudBridge
+      ? 'Veriler hesabınıza bağlı olarak bulutta saklanır.'
+      : 'Veriler yalnızca bu cihazda saklanır.',
   };
 }
 
@@ -1353,6 +1457,13 @@ export async function updateLocalProfile(input: {
     if (input.fullName !== undefined) db.profile.fullName = input.fullName;
     if (input.email !== undefined) db.profile.email = input.email;
     if (input.phone !== undefined) db.profile.phone = input.phone;
+    return db.profile;
+  });
+}
+
+export async function applyLocalAccountProfile(profile: AccountProfile): Promise<AccountProfile> {
+  return withDb((db) => {
+    db.profile = profile;
     return db.profile;
   });
 }
@@ -2524,7 +2635,9 @@ export async function getLocalYearlySummary(currency = 'TRY'): Promise<YearlyRen
     totalRecordedMinor,
     totalExpensesMinor,
     netProfitMinor: totalRecordedMinor - totalExpensesMinor,
-    disclaimer: 'Yerel verilerden üretilmiş özet.',
+    disclaimer: cloudBridge
+      ? 'Hesap verilerinden üretilmiş özet.'
+      : 'Yerel verilerden üretilmiş özet.',
   };
 }
 

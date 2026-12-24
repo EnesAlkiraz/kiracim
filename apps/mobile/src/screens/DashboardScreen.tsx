@@ -34,6 +34,7 @@ import {
   type PropertySummary,
   type RentPeriodSummary,
 } from '../services/api-client';
+import { isCloudDataActive } from '../services/local-data-store';
 import { formatHealthLine } from '../utils/health-copy';
 import { useColors } from '../theme/useColors';
 import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
@@ -399,7 +400,7 @@ export function DashboardScreen(props: {
                 {formatHealthLine(tr.dashboard.healthLine, health)}
               </Text>
               <Text style={[typography.caption, { color: colors.textMuted }]}>
-                {tr.dashboard.healthHint}
+                {isCloudDataActive() ? tr.dashboard.healthHintCloud : tr.dashboard.healthHint}
               </Text>
             </View>
           ) : null}

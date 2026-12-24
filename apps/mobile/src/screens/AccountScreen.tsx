@@ -8,12 +8,15 @@ import {
   exportLocalDataBackup,
   fetchLocalDataHealth,
   loadSampleAppData,
+  logoutAccount,
   resetLocalAppData,
   subscribeLocalData,
   updateAccountProfile,
   type AccountProfile,
   type LocalDataHealth,
 } from '../services/api-client';
+import { isRemoteAuthEnabled } from '../services/cloud-session';
+import { isCloudDataActive } from '../services/local-data-store';
 import { useColors } from '../theme/useColors';
 import { downloadTextFile } from '../utils/download-text';
 import { formatHealthLine } from '../utils/health-copy';
@@ -27,8 +30,11 @@ export function AccountScreen(props: {
   onProfileEmail: (value: string) => void;
   onProfileSaved: (profile: AccountProfile) => void;
   onDataReset: () => Promise<void>;
+  onSignedOut?: () => void;
 }): React.JSX.Element {
   const colors = useColors();
+  const remoteAuth = isRemoteAuthEnabled();
+  const cloudData = isCloudDataActive();
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<string | null>(null);
   const [dataFeedback, setDataFeedback] = useState<string | null>(null);
@@ -104,7 +110,7 @@ export function AccountScreen(props: {
       keyboardShouldPersistTaps="handled"
     >
       <Text style={[typography.caption, styles.groupLabel, { color: colors.textMuted }]}>
-        {tr.local.profileTitle}
+        {remoteAuth ? tr.account.cloudProfileTitle : tr.local.profileTitle}
       </Text>
       <View
         style={[
@@ -186,7 +192,9 @@ export function AccountScreen(props: {
           <Text style={[typography.caption, { color: colors.textSecondary }]}>
             {formatHealthLine(tr.account.healthLine, health)}
           </Text>
-          <Text style={[typography.caption, { color: colors.textMuted }]}>{tr.account.healthHint}</Text>
+          <Text style={[typography.caption, { color: colors.textMuted }]}>
+            {cloudData ? tr.account.healthHintCloud : tr.account.healthHint}
+          </Text>
         </View>
       ) : null}
 
@@ -221,6 +229,27 @@ export function AccountScreen(props: {
             {tr.account.loadSample}
           </Text>
         </Pressable>
+        {remoteAuth ? (
+          <>
+            <View style={[styles.divider, { backgroundColor: colors.borderDefault }]} />
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                void logoutAccount()
+                  .then(() => props.onSignedOut?.())
+                  .catch((err: unknown) => {
+                    setDataFeedback(err instanceof Error ? err.message : tr.auth.genericError);
+                  });
+              }}
+              style={styles.row}
+            >
+              <Ionicons name="log-out-outline" size={18} color={colors.accentPrimary} />
+              <Text style={[typography.body, styles.flex, { color: colors.textPrimary }]}>
+                {tr.auth.logoutAction}
+              </Text>
+            </Pressable>
+          </>
+        ) : null}
         {dataFeedback ? (
           <Text
             style={[
