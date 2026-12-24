@@ -1,7 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type GestureResponderEvent,
+} from 'react-native';
 import { formatMoneyTr, parseMajorAmountToMinor, todayInTimeZone } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
 import { ActivityTimeline } from '../components/ActivityTimeline';
@@ -79,6 +88,24 @@ function remainingMinor(period: RentPeriodSummary): number {
 
 function remainingStatusMinor(status: PropertyRentStatus): number {
   return Math.max(0, status.amountMinor - (status.paidAmountMinor ?? 0));
+}
+
+function propertyHeading(propertyName: string, unitLabel: string): string {
+  const property = propertyName.trim();
+  const unit = unitLabel.trim();
+  if (!property) return unit;
+  if (!unit) return property;
+  const propertyFold = property.toLocaleLowerCase('tr-TR');
+  const unitFold = unit.toLocaleLowerCase('tr-TR');
+  if (propertyFold === unitFold) return property;
+  if (propertyFold.includes(unitFold) || unitFold.includes(propertyFold)) {
+    return property.length >= unit.length ? property : unit;
+  }
+  return `${property} · ${unit}`;
+}
+
+function stopPress(event: GestureResponderEvent): void {
+  event.stopPropagation();
 }
 
 function majorFromMinor(value: number): string {
@@ -176,8 +203,12 @@ export function DashboardScreen(props: {
   const [activity, setActivity] = useState<ActivityEvent[]>([]);
   const [health, setHealth] = useState<LocalDataHealth | null>(null);
   const [collectOpen, setCollectOpen] = useState(false);
+  const [singleCollect, setSingleCollect] = useState<OverdueItem | null>(null);
+  const [singleAmount, setSingleAmount] = useState('');
   const [amountByPeriod, setAmountByPeriod] = useState<Record<string, string>>({});
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [collectError, setCollectError] = useState<string | null>(null);
+  const [collecting, setCollecting] = useState(false);
   const [infoText, setInfoText] = useState<string | null>(null);
   const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
 
@@ -189,7 +220,7 @@ export function DashboardScreen(props: {
     return next;
   }
 
-  async function reload(): Promise<void> {
+  async function reload(): Promise<OverdueItem[]> {
     setErrorText(null);
     try {
       const [fresh, collectableRows, properties, lifecycle, activityRows, healthRow] = await Promise.all([
@@ -221,8 +252,10 @@ export function DashboardScreen(props: {
       setLifecycleAlerts(lifecycle);
       setActivity(activityRows);
       setHealth(healthRow);
+      return collectableRows;
     } catch (err) {
       setErrorText(err instanceof ApiClientError ? err.message : tr.dashboard.loadError);
+      return [];
     }
   }
 
@@ -230,25 +263,54 @@ export function DashboardScreen(props: {
     void reload();
   }, [props.refreshKey]);
 
-  function requestCollect(item: OverdueItem): void {
-    const parsed = parseMajorAmountToMinor(amountByPeriod[item.period.id] ?? '');
+  function openSingleCollect(item: OverdueItem): void {
+    setCollectError(null);
+    setSingleAmount(majorFromMinor(remainingMinor(item.period)));
+    setSingleCollect(item);
+  }
+
+  async function saveCollection(item: OverdueItem, amountText: string): Promise<boolean> {
+    const parsed = parseMajorAmountToMinor(amountText);
     if (parsed === null || parsed <= 0) {
-      setErrorText(tr.dashboard.collectInvalidAmount);
-      return;
+      setCollectError(tr.dashboard.collectInvalidAmount);
+      return false;
     }
-    Alert.alert(tr.dashboard.collectPayment, tr.dashboard.collectConfirm, [
-      { text: tr.portfolio.cancel, style: 'cancel' },
-      {
-        text: tr.portfolio.confirmContinue,
-        onPress: () => {
-          void markRentPeriodPaid(item.period.id, item.period.version, parsed)
-            .then(() => reload())
-            .catch((err: unknown) => {
-              setErrorText(err instanceof ApiClientError ? err.message : tr.dashboard.loadError);
-            });
-        },
-      },
-    ]);
+    const latest =
+      collectable.find((row) => row.period.id === item.period.id) ??
+      overdue.find((row) => row.period.id === item.period.id) ??
+      item;
+    setCollecting(true);
+    setCollectError(null);
+    try {
+      await markRentPeriodPaid(latest.period.id, latest.period.version, parsed);
+      await reload();
+      return true;
+    } catch (err) {
+      setCollectError(err instanceof ApiClientError ? err.message : tr.dashboard.loadError);
+      const rows = await reload();
+      const fresh = rows.find((row) => row.period.id === item.period.id);
+      if (fresh) {
+        setSingleCollect((current) => (current?.period.id === fresh.period.id ? fresh : current));
+        setSingleAmount(majorFromMinor(remainingMinor(fresh.period)));
+      }
+      return false;
+    } finally {
+      setCollecting(false);
+    }
+  }
+
+  function requestCollect(item: OverdueItem, event?: GestureResponderEvent): void {
+    if (event) stopPress(event);
+    if (collecting) return;
+    void saveCollection(item, amountByPeriod[item.period.id] ?? '');
+  }
+
+  function confirmSingleCollect(event?: GestureResponderEvent): void {
+    if (event) stopPress(event);
+    if (!singleCollect || collecting) return;
+    void saveCollection(singleCollect, singleAmount).then((saved) => {
+      if (saved) setSingleCollect(null);
+    });
   }
 
   function requestRevert(item: OverdueItem): void {
@@ -269,6 +331,7 @@ export function DashboardScreen(props: {
 
   function collectPayment(): void {
     setInfoText(null);
+    setCollectError(null);
     if (
       collectable.every(
         (item) => item.period.paymentStatus !== 'pending' && item.period.paymentStatus !== 'partial',
@@ -430,59 +493,68 @@ export function DashboardScreen(props: {
 
           {overdue.map((item) => {
             const remaining = remainingMinor(item.period);
+            const heading = propertyHeading(item.propertyName, item.unitLabel);
             return (
-              <Pressable
+              <View
                 key={item.period.id}
-                accessibilityRole="button"
-                accessibilityLabel={`${tr.dashboard.overdueTitle}: ${item.propertyName}`}
-                onPress={() => openProperty(item.propertyId)}
                 style={[
                   styles.alert,
                   { backgroundColor: colors.statusDangerBg, borderColor: colors.statusDangerFg },
                 ]}
               >
-                <View style={styles.alertTop}>
-                  <View style={[styles.badge, { backgroundColor: colors.statusDangerBg }]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${tr.dashboard.overdueTitle}: ${heading}`}
+                  onPress={() => openProperty(item.propertyId)}
+                >
+                  <View style={styles.alertTop}>
+                    <View style={[styles.badge, { backgroundColor: colors.statusDangerBg }]}>
+                      <Text style={[typography.caption, { color: colors.statusDangerFg }]}>
+                        {tr.dashboard.overdueTitle}
+                      </Text>
+                    </View>
                     <Text style={[typography.caption, { color: colors.statusDangerFg }]}>
-                      {tr.dashboard.overdueTitle}
+                      {formatDateTr(item.period.dueDate)}
                     </Text>
                   </View>
-                  <Text style={[typography.caption, { color: colors.statusDangerFg }]}>
-                    {formatDateTr(item.period.dueDate)}
+                  <Text style={[typography.label, { color: colors.textPrimary }]}>{item.tenantName}</Text>
+                  <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                    {heading}
                   </Text>
-                </View>
-                <Text style={[typography.label, { color: colors.textPrimary }]}>{item.tenantName}</Text>
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  {item.propertyName} · {item.unitLabel}
-                </Text>
-                <Text style={[typography.label, { color: colors.statusDangerFg }]}>
-                  {formatMoneyTr(remaining, item.period.currency as CurrencyCode)}
-                  {item.period.paymentStatus === 'partial'
-                    ? ` · ${tr.dashboard.remaining}`
-                    : ''}
-                </Text>
+                  <Text style={[typography.label, { color: colors.statusDangerFg }]}>
+                    {formatMoneyTr(remaining, item.period.currency as CurrencyCode)}
+                    {item.period.paymentStatus === 'partial'
+                      ? ` · ${tr.dashboard.remaining}`
+                      : ''}
+                  </Text>
+                </Pressable>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={tr.dashboard.collectPayment}
-                  onPress={() => setCollectOpen(true)}
+                  onPress={(event) => {
+                    stopPress(event);
+                    openSingleCollect(item);
+                  }}
                   style={[styles.alertBtn, { backgroundColor: colors.accentPrimary }]}
                 >
                   <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
                     {tr.dashboard.collectPayment}
                   </Text>
                 </Pressable>
-                <ReminderActions
-                  phone={item.tenantPhone}
-                  tenantName={item.tenantName}
-                  propertyName={item.propertyName}
-                  monthLabel={reminderMonthLabel(item.period.dueDate)}
-                  amountMinor={remaining}
-                  dueDate={item.period.dueDate}
-                />
+                <View style={styles.reminderGap}>
+                  <ReminderActions
+                    phone={item.tenantPhone}
+                    tenantName={item.tenantName}
+                    propertyName={heading}
+                    monthLabel={reminderMonthLabel(item.period.dueDate)}
+                    amountMinor={remaining}
+                    dueDate={item.period.dueDate}
+                  />
+                </View>
                 {item.period.paymentStatus === 'partial' ? (
                   <ReceiptButton onPress={() => setReceiptPeriodId(item.period.id)} />
                 ) : null}
-              </Pressable>
+              </View>
             );
           })}
 
@@ -733,10 +805,72 @@ export function DashboardScreen(props: {
       ) : null}
 
       <FormSheet
+        visible={Boolean(singleCollect)}
+        title={tr.dashboard.collectSingleTitle}
+        onClose={() => setSingleCollect(null)}
+      >
+        {singleCollect ? (
+          <View style={[styles.collectCard, { backgroundColor: colors.bgSubtle }]}>
+            <Text style={[typography.label, { color: colors.textPrimary }]}>
+              {singleCollect.tenantName}
+            </Text>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              {propertyHeading(singleCollect.propertyName, singleCollect.unitLabel)}
+            </Text>
+            <Text style={[typography.caption, { color: colors.textMuted }]}>
+              {tr.dashboard.collectPeriod}: {formatDateTr(singleCollect.period.dueDate)}
+            </Text>
+            <Text style={[typography.label, { color: colors.textPrimary }]}>
+              {tr.dashboard.remaining}:{' '}
+              {formatMoneyTr(
+                remainingMinor(singleCollect.period),
+                singleCollect.period.currency as CurrencyCode,
+              )}
+            </Text>
+            {collectError ? (
+              <Text style={[typography.caption, { color: colors.statusDangerFg }]}>{collectError}</Text>
+            ) : null}
+            <TextInput
+              accessibilityLabel={tr.dashboard.collectAmount}
+              value={singleAmount}
+              onChangeText={setSingleAmount}
+              keyboardType="decimal-pad"
+              placeholder={tr.dashboard.collectAmount}
+              placeholderTextColor={colors.textMuted}
+              style={[
+                styles.amountInput,
+                {
+                  backgroundColor: colors.bgSurface,
+                  borderColor: colors.borderDefault,
+                  color: colors.textPrimary,
+                },
+              ]}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tr.dashboard.collectConfirmAction}
+              disabled={collecting}
+              onPress={(event) => confirmSingleCollect(event)}
+              style={[
+                styles.alertBtn,
+                { backgroundColor: colors.accentPrimary, opacity: collecting ? 0.7 : 1 },
+              ]}
+            >
+              <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+                {tr.dashboard.collectConfirmAction}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+      </FormSheet>
+      <FormSheet
         visible={collectOpen}
         title={tr.dashboard.collectTitle}
         onClose={() => setCollectOpen(false)}
       >
+        {collectError ? (
+          <Text style={[typography.caption, { color: colors.statusDangerFg }]}>{collectError}</Text>
+        ) : null}
         {collectable.filter(
           (item) => item.period.paymentStatus === 'pending' || item.period.paymentStatus === 'partial',
         ).length === 0 &&
@@ -750,6 +884,7 @@ export function DashboardScreen(props: {
             const remaining = remainingMinor(item.period);
             const unpaid =
               item.period.paymentStatus === 'pending' || item.period.paymentStatus === 'partial';
+            const heading = propertyHeading(item.propertyName, item.unitLabel);
             return (
               <View
                 key={item.period.id}
@@ -757,7 +892,7 @@ export function DashboardScreen(props: {
               >
                 <Text style={[typography.label, { color: colors.textPrimary }]}>{item.tenantName}</Text>
                 <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  {item.propertyName} · {item.unitLabel}
+                  {heading}
                 </Text>
                 <Text style={[typography.caption, { color: colors.textMuted }]}>
                   {formatDateTr(item.period.dueDate)} ·{' '}
@@ -794,24 +929,32 @@ export function DashboardScreen(props: {
                         },
                       ]}
                     />
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={tr.dashboard.collectPayment}
-                      onPress={() => requestCollect(item)}
-                      style={[styles.alertBtn, { backgroundColor: colors.accentPrimary }]}
-                    >
-                      <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
-                        {tr.dashboard.collectPayment}
-                      </Text>
-                    </Pressable>
-                    <ReminderActions
-                      phone={item.tenantPhone}
-                      tenantName={item.tenantName}
-                      propertyName={item.propertyName}
-                      monthLabel={reminderMonthLabel(item.period.dueDate)}
-                      amountMinor={remaining}
-                      dueDate={item.period.dueDate}
-                    />
+                    <View style={styles.collectPayBlock}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={tr.dashboard.collectPayment}
+                        disabled={collecting}
+                        onPress={(event) => requestCollect(item, event)}
+                        style={[
+                          styles.alertBtn,
+                          { backgroundColor: colors.accentPrimary, opacity: collecting ? 0.7 : 1 },
+                        ]}
+                      >
+                        <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+                          {tr.dashboard.collectPayment}
+                        </Text>
+                      </Pressable>
+                      <View style={styles.reminderGap}>
+                        <ReminderActions
+                          phone={item.tenantPhone}
+                          tenantName={item.tenantName}
+                          propertyName={heading}
+                          monthLabel={reminderMonthLabel(item.period.dueDate)}
+                          amountMinor={remaining}
+                          dueDate={item.period.dueDate}
+                        />
+                      </View>
+                    </View>
                   </>
                 ) : null}
                 {item.period.paymentStatus === 'partial' || item.period.paymentStatus === 'paid' ? (
@@ -820,7 +963,10 @@ export function DashboardScreen(props: {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={tr.dashboard.revertPending}
-                      onPress={() => requestRevert(item)}
+                      onPress={(event) => {
+                        stopPress(event);
+                        requestRevert(item);
+                      }}
                       style={[styles.alertBtn, { backgroundColor: colors.statusWarningBg }]}
                     >
                       <Text style={[typography.label, { color: colors.statusWarningFg }]}>
@@ -1027,6 +1173,13 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     padding: space[3],
     gap: space[2],
+  },
+  collectPayBlock: {
+    gap: space[3],
+    marginTop: space[1],
+  },
+  reminderGap: {
+    marginTop: space[3],
   },
   amountInput: {
     minHeight: 44,

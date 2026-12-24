@@ -53,7 +53,10 @@ export function ReminderActions(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tr.portfolio.call}
-          onPress={() => void open(telHref(phone))}
+          onPress={(event) => {
+            event.stopPropagation();
+            void open(telHref(phone));
+          }}
           style={[styles.btn, { backgroundColor: colors.accentSoft }]}
         >
           <Ionicons name="call-outline" size={14} color={colors.accentPrimary} />
@@ -62,7 +65,10 @@ export function ReminderActions(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tr.portfolio.sms}
-          onPress={() => void open(smsHref(phone, message))}
+          onPress={(event) => {
+            event.stopPropagation();
+            void open(smsHref(phone, message));
+          }}
           style={[styles.btn, { backgroundColor: colors.accentSoft }]}
         >
           <Ionicons name="chatbubble-outline" size={14} color={colors.accentPrimary} />
@@ -71,7 +77,10 @@ export function ReminderActions(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tr.portfolio.whatsapp}
-          onPress={() => void open(whatsappHref(phone, message))}
+          onPress={(event) => {
+            event.stopPropagation();
+            void open(whatsappHref(phone, message));
+          }}
           style={[styles.btn, { backgroundColor: colors.statusSuccessBg }]}
         >
           <Ionicons name="logo-whatsapp" size={14} color={colors.statusSuccessFg} />
