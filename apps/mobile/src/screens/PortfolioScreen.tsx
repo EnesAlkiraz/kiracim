@@ -1,7 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type GestureResponderEvent,
+} from 'react-native';
 import { formatMoneyTr, parseMajorAmountToMinor, todayInTimeZone } from '@kiracim/shared';
 import { EmptyState } from '../components/EmptyState';
 import { FormSheet } from '../components/FormSheet';
@@ -126,6 +134,11 @@ export function PortfolioScreen(props: {
   const [linkedPropertyId, setLinkedPropertyId] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  function stopPress(event: GestureResponderEvent): void {
+    event.stopPropagation();
+  }
 
   async function reload(): Promise<void> {
     setErrorText(null);
@@ -143,7 +156,8 @@ export function PortfolioScreen(props: {
           try {
             const status = await getPropertyRentStatus(item.id);
             return [item.id, status] as const;
-          } catch {
+          } catch (err) {
+            setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError);
             return null;
           }
         }),
@@ -186,7 +200,10 @@ export function PortfolioScreen(props: {
     }
     void getPropertyRentStatus(detailTenant.propertyId)
       .then(setTenantRentStatus)
-      .catch(() => setTenantRentStatus(null));
+      .catch((err: unknown) => {
+        setTenantRentStatus(null);
+        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError);
+      });
   }, [detailTenant]);
 
   useEffect(() => {
@@ -199,7 +216,9 @@ export function PortfolioScreen(props: {
       setTab('tenants');
       void getTenant(props.openTenantId)
         .then((tenant) => setDetailTenant(tenant))
-        .catch(() => undefined);
+        .catch((err: unknown) =>
+          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+        );
       props.onOpenConsumed?.();
     }
   }, [props.openPropertyId, props.openTenantId]);
@@ -269,7 +288,7 @@ export function PortfolioScreen(props: {
 
   async function saveProperty(): Promise<void> {
     setSheetError(null);
-    if (!propertyFormReady) return;
+    if (!propertyFormReady || saving) return;
     if (!name.trim()) {
       setSheetError(tr.portfolio.nameRequired);
       return;
@@ -294,55 +313,63 @@ export function PortfolioScreen(props: {
       setSheetError(tr.portfolio.rentedNeedsTenant);
       return;
     }
-    const persist = async (): Promise<void> => {
-      const day = Number.parseInt(paymentDay, 10);
-      const payload = {
-        name: name.trim(),
-        addressLine: address,
-        city: city.trim(),
-        district: district.trim(),
-        kind,
-        status,
-        monthlyRentMinor: rentMinor,
-        duesMinor,
-        depositMinor,
-        paymentDay: Number.isFinite(day) ? day : 1,
-        notes,
-      };
-      try {
-        if (editingPropertyId) {
-          const version = current?.version ?? (await getProperty(editingPropertyId)).version;
-          await updateProperty(editingPropertyId, payload, version);
-          setEditingPropertyId(null);
-        } else {
-          await createProperty(payload);
-        }
-        closeSheet();
-        await reload();
-      } catch (err: unknown) {
-        setSheetError(err instanceof ApiClientError ? err.message : tr.portfolio.loadError);
-      }
+    const day = Number.parseInt(paymentDay, 10);
+    const payload = {
+      name: name.trim(),
+      addressLine: address,
+      city: city.trim(),
+      district: district.trim(),
+      kind,
+      status,
+      monthlyRentMinor: rentMinor,
+      duesMinor,
+      depositMinor,
+      paymentDay: Number.isFinite(day) ? day : 1,
+      notes,
     };
-    await persist();
+    setSaving(true);
+    try {
+      if (editingPropertyId) {
+        const version = current?.version ?? (await getProperty(editingPropertyId)).version;
+        await updateProperty(editingPropertyId, payload, version);
+        setEditingPropertyId(null);
+      } else {
+        await createProperty(payload);
+      }
+      closeSheet();
+      await reload();
+    } catch (err: unknown) {
+      setSheetError(err instanceof ApiClientError ? err.message : tr.portfolio.loadError);
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function persistTenant(): Promise<void> {
+    if (!name.trim()) {
+      setSheetError(tr.portfolio.tenantNameRequired);
+      return;
+    }
     const payload = {
-      fullName: name,
+      fullName: name.trim(),
       ...(phone.trim() ? { phone: phone.trim() } : {}),
       ...(email.trim() ? { email: email.trim() } : {}),
       ...(startDate.trim() ? { startDate: startDate.trim() } : {}),
       endDate: endDate.trim() || null,
       propertyId: linkedPropertyId,
     };
+    setSaving(true);
     try {
       if (editingTenantId) {
         const current = tenants.find((item) => item.id === editingTenantId);
-        if (!current) return;
+        if (!current) {
+          setSheetError(tr.portfolio.loadError);
+          return;
+        }
         await updateTenant(
           editingTenantId,
           {
-            fullName: name,
+            fullName: name.trim(),
             phone: phone.trim() ? phone.trim() : null,
             email: email.trim() ? email.trim() : null,
             startDate: startDate.trim() || null,
@@ -359,10 +386,13 @@ export function PortfolioScreen(props: {
       await reload();
     } catch (err: unknown) {
       setSheetError(err instanceof ApiClientError ? err.message : tr.portfolio.loadError);
+    } finally {
+      setSaving(false);
     }
   }
 
   async function saveTenant(): Promise<void> {
+    if (saving) return;
     setSheetError(null);
     await persistTenant();
   }
@@ -463,10 +493,16 @@ export function PortfolioScreen(props: {
   async function openContractForProperty(propertyId: string): Promise<void> {
     const units = await listUnits(propertyId);
     const unit = units[0];
-    if (!unit) return;
+    if (!unit) {
+      setErrorText(tr.portfolio.noContract);
+      return;
+    }
     const contracts = await listContractsForUnit(unit.id);
     const active = contracts.find((item) => item.lifecycleStatus === 'active') ?? contracts[0];
-    if (!active || !props.onOpenContract) return;
+    if (!active || !props.onOpenContract) {
+      setErrorText(tr.portfolio.noContract);
+      return;
+    }
     setDetailPropertyId(null);
     setDetailTenant(null);
     props.onOpenContract(active.id);
@@ -665,7 +701,10 @@ export function PortfolioScreen(props: {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={tr.local.edit}
-                      onPress={() => void beginEditProperty(item)}
+                      onPress={(event) => {
+                        stopPress(event);
+                        void beginEditProperty(item);
+                      }}
                       style={[styles.actionBtn, { backgroundColor: colors.accentSoft }]}
                     >
                       <Ionicons name="pencil-outline" size={16} color={colors.accentPrimary} />
@@ -676,7 +715,10 @@ export function PortfolioScreen(props: {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={tr.portfolio.archive}
-                      onPress={() => confirmArchiveProperty(item)}
+                      onPress={(event) => {
+                        stopPress(event);
+                        confirmArchiveProperty(item);
+                      }}
                       style={[styles.actionBtn, { backgroundColor: colors.statusDangerBg }]}
                     >
                       <Ionicons name="trash-outline" size={16} color={colors.statusDangerFg} />
@@ -725,7 +767,10 @@ export function PortfolioScreen(props: {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={tr.local.edit}
-                    onPress={() => beginEditTenant(item)}
+                    onPress={(event) => {
+                      stopPress(event);
+                      beginEditTenant(item);
+                    }}
                     style={[styles.actionBtn, { backgroundColor: colors.accentSoft }]}
                   >
                     <Ionicons name="pencil-outline" size={16} color={colors.accentPrimary} />
@@ -736,7 +781,10 @@ export function PortfolioScreen(props: {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={tr.portfolio.archive}
-                    onPress={() => confirmArchiveTenant(item)}
+                    onPress={(event) => {
+                      stopPress(event);
+                      confirmArchiveTenant(item);
+                    }}
                     style={[styles.actionBtn, { backgroundColor: colors.statusDangerBg }]}
                   >
                     <Ionicons name="trash-outline" size={16} color={colors.statusDangerFg} />
@@ -764,6 +812,7 @@ export function PortfolioScreen(props: {
 
       <PropertyDetailSheet
         propertyId={detailPropertyId}
+        refreshKey={props.refreshKey}
         onClose={() => {
           setDetailPropertyId(null);
           void reload();
@@ -946,18 +995,18 @@ export function PortfolioScreen(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tr.portfolio.save}
-          disabled={!propertyFormReady}
+          disabled={!propertyFormReady || saving}
           onPress={() => void saveProperty()}
           style={[
             styles.saveBtn,
             {
               backgroundColor: colors.accentPrimary,
-              opacity: propertyFormReady ? 1 : 0.5,
+              opacity: propertyFormReady && !saving ? 1 : 0.5,
             },
           ]}
         >
           <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
-            {tr.portfolio.save}
+            {saving ? tr.account.busy : tr.portfolio.save}
           </Text>
         </Pressable>
       </FormSheet>
@@ -1087,11 +1136,15 @@ export function PortfolioScreen(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tr.portfolio.save}
+          disabled={saving}
           onPress={() => void saveTenant()}
-          style={[styles.saveBtn, { backgroundColor: colors.accentPrimary }]}
+          style={[
+            styles.saveBtn,
+            { backgroundColor: colors.accentPrimary, opacity: saving ? 0.7 : 1 },
+          ]}
         >
           <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
-            {tr.portfolio.save}
+            {saving ? tr.account.busy : tr.portfolio.save}
           </Text>
         </Pressable>
       </FormSheet>

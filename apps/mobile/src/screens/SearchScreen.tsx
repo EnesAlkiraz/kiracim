@@ -2,8 +2,9 @@ import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { formatMoneyTr } from '@kiracim/shared';
+import { formatMoneyTr, todayInTimeZone } from '@kiracim/shared';
 import { FormSheet } from '../components/FormSheet';
+import { ReminderActions } from '../components/ReminderActions';
 import { tr } from '../locales/tr';
 import {
   ApiClientError,
@@ -15,7 +16,7 @@ import {
 import { clearRecentSearches, loadRecentSearches, rememberSearch } from '../services/recent-searches';
 import { useColors } from '../theme/useColors';
 import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
-import { formatDateTr } from '../utils/format-date';
+import { formatDateTr, formatMonthYearTr } from '../utils/format-date';
 
 type SearchFilter = 'all' | 'property' | 'tenant' | 'rent';
 
@@ -98,7 +99,13 @@ export function SearchScreen(props: {
     }
     if (hit.type === 'tenant') {
       void openTenantDetail(hit.tenantId ?? hit.id);
+      return;
     }
+    if (hit.type === 'rent' && hit.tenantId) {
+      void openTenantDetail(hit.tenantId);
+      return;
+    }
+    setErrorText(tr.search.openFailed);
   }
 
   function renderHit(hit: SearchHit): React.JSX.Element {
@@ -229,7 +236,11 @@ export function SearchScreen(props: {
                 accessibilityRole="button"
                 accessibilityLabel={tr.search.clear}
                 onPress={() => {
-                  void clearRecentSearches().then(() => setRecent([]));
+                  void clearRecentSearches()
+                    .then(() => setRecent([]))
+                    .catch((err: unknown) =>
+                      setErrorText(err instanceof ApiClientError ? err.message : tr.search.loadError),
+                    );
                 }}
               >
                 <Text style={[typography.caption, { color: colors.accentPrimary }]}>{tr.search.clear}</Text>
@@ -310,6 +321,53 @@ export function SearchScreen(props: {
             <Text style={[typography.body, { color: colors.textSecondary }]}>
               {tr.portfolio.endDate}: {formatDateTr(detailTenant.endDate)}
             </Text>
+            <ReminderActions
+              phone={detailTenant.phone}
+              tenantName={detailTenant.fullName}
+              propertyName={detailTenant.propertyName ?? 'Mülk'}
+              monthLabel={
+                detailTenant.startDate
+                  ? formatMonthYearTr(detailTenant.startDate, tr.dashboard.monthNames)
+                  : tr.dashboard.thisMonthRent
+              }
+              amountMinor={detailTenant.monthlyRentMinor ?? 0}
+              dueDate={detailTenant.startDate ?? todayInTimeZone('Europe/Istanbul')}
+            />
+            {detailTenant.propertyId && props.onOpenProperty ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tr.search.openProperty}
+                onPress={() => {
+                  const propertyId = detailTenant.propertyId;
+                  setDetailTenant(null);
+                  if (propertyId) props.onOpenProperty?.(propertyId);
+                }}
+                style={[styles.actionBtn, { backgroundColor: colors.accentPrimary }]}
+              >
+                <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+                  {tr.search.openProperty}
+                </Text>
+              </Pressable>
+            ) : null}
+            {props.onOpenTenant ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tr.search.openInPortfolio}
+                onPress={() => {
+                  const tenantId = detailTenant.id;
+                  setDetailTenant(null);
+                  props.onOpenTenant?.(tenantId);
+                }}
+                style={[
+                  styles.actionBtn,
+                  { borderWidth: 1, borderColor: colors.borderDefault, backgroundColor: colors.bgSurface },
+                ]}
+              >
+                <Text style={[typography.label, { color: colors.accentPrimary }]}>
+                  {tr.search.openInPortfolio}
+                </Text>
+              </Pressable>
+            ) : null}
           </>
         ) : null}
       </FormSheet>
@@ -383,5 +441,12 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  actionBtn: {
+    minHeight: touchTarget.minHeight,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: space[3],
   },
 });

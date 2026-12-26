@@ -5,6 +5,10 @@ interface DownloadAnchor {
 }
 
 interface DownloadDocument {
+  body?: {
+    appendChild: (node: DownloadAnchor) => void;
+    removeChild: (node: DownloadAnchor) => void;
+  };
   createElement: (tag: string) => DownloadAnchor;
 }
 
@@ -29,7 +33,13 @@ export function downloadTextFile(filename: string, body: string, mime: string): 
   const anchor = root.document.createElement('a');
   anchor.href = url;
   anchor.download = filename;
-  anchor.click();
+  if (root.document.body) {
+    root.document.body.appendChild(anchor);
+    anchor.click();
+    root.document.body.removeChild(anchor);
+  } else {
+    anchor.click();
+  }
   root.URL.revokeObjectURL(url);
   return true;
 }

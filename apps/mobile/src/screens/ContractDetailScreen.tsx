@@ -50,6 +50,7 @@ export function ContractDetailScreen(props: {
   const [rentInput, setRentInput] = useState('');
   const [errorText, setErrorText] = useState<string | null>(null);
   const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function reload(): Promise<void> {
     setErrorText(null);
@@ -75,12 +76,36 @@ export function ContractDetailScreen(props: {
   }, [props.contractId]);
 
   async function saveRent(): Promise<void> {
-    if (!detail) return;
+    if (!detail || busy) return;
     const parsed = Number.parseFloat(rentInput.replace(',', '.'));
-    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setErrorText(tr.portfolio.rentInvalid);
+      return;
+    }
     const monthlyRentMinor = Math.round(parsed * 100);
-    await updateLeaseContract(detail.id, { monthlyRentMinor }, detail.version);
-    await reload();
+    setBusy(true);
+    setErrorText(null);
+    try {
+      await updateLeaseContract(detail.id, { monthlyRentMinor }, detail.version);
+      await reload();
+    } catch (err) {
+      setErrorText(err instanceof ApiClientError ? err.message : tr.contractDetail.loadError);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function requestMarkPaid(period: RentPeriodSummary): void {
+    if (busy) return;
+    confirmAction(tr.dashboard.collectPayment, tr.portfolio.collectConfirm, () => {
+      setBusy(true);
+      void markRentPeriodPaid(period.id, period.version)
+        .then(() => reload())
+        .catch((err: unknown) => {
+          setErrorText(err instanceof ApiClientError ? err.message : tr.contractDetail.loadError);
+        })
+        .finally(() => setBusy(false));
+    });
   }
 
   return (
@@ -127,10 +152,11 @@ export function ContractDetailScreen(props: {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={tr.portfolio.save}
+              disabled={busy}
               onPress={() => void saveRent()}
             >
               <Text style={[typography.label, { color: colors.accentPrimary }]}>
-                {tr.portfolio.save}
+                {busy ? tr.account.busy : tr.portfolio.save}
               </Text>
             </Pressable>
           </View>
@@ -187,10 +213,12 @@ export function ContractDetailScreen(props: {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={tr.local.markPaid}
-                    onPress={() =>
-                      void markRentPeriodPaid(period.id, period.version).then(() => reload())
-                    }
-                    style={[styles.button, { backgroundColor: colors.accentPrimary }]}
+                    disabled={busy}
+                    onPress={() => requestMarkPaid(period)}
+                    style={[
+                      styles.button,
+                      { backgroundColor: colors.accentPrimary, opacity: busy ? 0.7 : 1 },
+                    ]}
                   >
                     <Text style={[typography.caption, { color: colors.accentOnPrimary }]}>
                       {tr.local.markPaid}
@@ -206,12 +234,21 @@ export function ContractDetailScreen(props: {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={tr.portfolio.archive}
+            disabled={busy}
             onPress={() =>
               confirmAction(
                 tr.portfolio.archive,
                 tr.portfolio.archiveContractConfirm,
                 () => {
-                  void archiveLeaseContract(detail.id, detail.version).then(() => props.onClose());
+                  setBusy(true);
+                  void archiveLeaseContract(detail.id, detail.version)
+                    .then(() => props.onClose())
+                    .catch((err: unknown) => {
+                      setErrorText(
+                        err instanceof ApiClientError ? err.message : tr.contractDetail.loadError,
+                      );
+                    })
+                    .finally(() => setBusy(false));
                 },
                 tr.portfolio.archive,
               )

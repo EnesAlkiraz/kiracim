@@ -26,6 +26,10 @@ export function getActiveCloudUser(): User | null {
   return activeUser;
 }
 
+export function isCloudSignedIn(): boolean {
+  return isRemoteAuthEnabled() && activeUser !== null;
+}
+
 async function bindAuthenticatedUser(user: User): Promise<AccountProfile> {
   activeUser = user;
   const profile = await fetchCloudProfile(user);

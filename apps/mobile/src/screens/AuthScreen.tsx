@@ -16,6 +16,7 @@ import { ReportsScreen } from './ReportsScreen';
 import { SearchScreen } from './SearchScreen';
 import { fetchProfile, subscribeLocalData, type AccountProfile } from '../services/api-client';
 import {
+  getActiveCloudUser,
   isRemoteAuthEnabled,
   restoreCloudSession,
   subscribeCloudAuth,
@@ -47,6 +48,8 @@ export function AuthScreen(): React.JSX.Element {
   const [dashboardKey, setDashboardKey] = useState(0);
   const [pendingPropertyId, setPendingPropertyId] = useState<string | null>(null);
   const [pendingTenantId, setPendingTenantId] = useState<string | null>(null);
+  const [loginVisible, setLoginVisible] = useState(false);
+  const [cloudSignedIn, setCloudSignedIn] = useState(false);
 
   const applyProfile = useCallback((me: AccountProfile) => {
     setProfile(me);
@@ -76,8 +79,13 @@ export function AuthScreen(): React.JSX.Element {
 
   async function loadRemoteShell(): Promise<void> {
     const me = await restoreCloudSession();
-    if (me) applyProfile(me);
-    else setProfile(null);
+    if (me) {
+      applyProfile(me);
+      setCloudSignedIn(true);
+      return;
+    }
+    setCloudSignedIn(false);
+    await loadLocalShell();
   }
 
   useEffect(() => {
@@ -89,10 +97,16 @@ export function AuthScreen(): React.JSX.Element {
     if (!remoteAuth) return undefined;
     return subscribeCloudAuth((signedIn) => {
       if (!signedIn) {
-        setProfile(null);
+        setCloudSignedIn(false);
+        setLoginVisible(false);
         setOpenContractId(null);
         setSection('dashboard');
+        void loadLocalShell().then(() => {
+          setDashboardKey((value) => value + 1);
+        });
+        return;
       }
+      setCloudSignedIn(true);
     });
   }, [remoteAuth]);
 
@@ -120,13 +134,16 @@ export function AuthScreen(): React.JSX.Element {
     );
   }
 
-  if (remoteAuth && !profile) {
+  if (loginVisible && remoteAuth) {
     return (
       <LoginScreen
         onAuthenticated={(me) => {
           applyProfile(me);
+          setCloudSignedIn(true);
+          setLoginVisible(false);
           setDashboardKey((value) => value + 1);
         }}
+        onCancel={() => setLoginVisible(false)}
       />
     );
   }
@@ -158,6 +175,13 @@ export function AuthScreen(): React.JSX.Element {
                 setSection('portfolio');
               }}
               onOpenReports={() => setSection('reports')}
+              onOpenAccount={() => {
+                if (remoteAuth && !cloudSignedIn && getActiveCloudUser() === null) {
+                  setLoginVisible(true);
+                  return;
+                }
+                setSection('account');
+              }}
             />
           ) : null}
           {section === 'search' ? (
@@ -208,9 +232,12 @@ export function AuthScreen(): React.JSX.Element {
                 applyProfile(next);
               }}
               onSignedOut={() => {
-                setProfile(null);
+                setCloudSignedIn(false);
                 setOpenContractId(null);
                 setSection('dashboard');
+                void loadLocalShell().then(() => {
+                  setDashboardKey((value) => value + 1);
+                });
               }}
               onDataReset={async () => {
                 if (remoteAuth) await loadRemoteShell();

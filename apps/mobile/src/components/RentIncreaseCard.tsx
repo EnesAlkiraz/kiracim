@@ -50,6 +50,7 @@ export function RentIncreaseCard(props: {
   const [effectiveMonth, setEffectiveMonth] = useState(months[0] ?? '');
   const [errorText, setErrorText] = useState<string | null>(null);
   const [infoText, setInfoText] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function load(): Promise<void> {
     setErrorText(null);
@@ -84,7 +85,7 @@ export function RentIncreaseCard(props: {
       : Math.round(calendar.monthlyRentMinor * (1 + parsedRate / 100));
 
   function requestApply(): void {
-    if (!calendar) return;
+    if (!calendar || busy) return;
     if (parsedRate === null || newRentMinor === null) {
       setErrorText(tr.portfolio.increaseInvalidRate);
       return;
@@ -95,6 +96,7 @@ export function RentIncreaseCard(props: {
     }
     confirmAction(tr.portfolio.applyIncrease, tr.portfolio.increaseConfirm, () => {
       setErrorText(null);
+      setBusy(true);
       void applyRentIncrease(calendar.contractId, {
         ratePercent: parsedRate,
         effectiveYearMonth: effectiveMonth,
@@ -106,7 +108,8 @@ export function RentIncreaseCard(props: {
         })
         .catch((err: unknown) =>
           setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-        );
+        )
+        .finally(() => setBusy(false));
     });
   }
 
@@ -179,11 +182,12 @@ export function RentIncreaseCard(props: {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={tr.portfolio.applyIncrease}
+        disabled={busy}
         onPress={() => requestApply()}
-        style={[styles.saveBtn, { backgroundColor: colors.accentPrimary }]}
+        style={[styles.saveBtn, { backgroundColor: colors.accentPrimary, opacity: busy ? 0.7 : 1 }]}
       >
         <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
-          {tr.portfolio.applyIncrease}
+          {busy ? tr.account.busy : tr.portfolio.applyIncrease}
         </Text>
       </Pressable>
     </View>

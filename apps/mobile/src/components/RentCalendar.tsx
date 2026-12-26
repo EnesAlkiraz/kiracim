@@ -16,6 +16,7 @@ import {
 } from '../services/api-client';
 import { useColors } from '../theme/useColors';
 import { radius, space, touchTarget, typography } from '../theme/tokens';
+import { confirmAction } from '../utils/confirm-action';
 import { formatDateTr } from '../utils/format-date';
 
 function statusLabel(status: RentCalendarMonth['displayStatus']): string {
@@ -57,6 +58,7 @@ export function RentCalendar(props: {
   const [partialAmount, setPartialAmount] = useState('');
   const [errorText, setErrorText] = useState<string | null>(null);
   const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function load(): Promise<void> {
     setErrorText(null);
@@ -94,7 +96,7 @@ export function RentCalendar(props: {
   }
 
   function applyStatus(status: 'paid' | 'partial' | 'pending'): void {
-    if (!calendar || !selected || selected.displayStatus === 'none') return;
+    if (!calendar || !selected || selected.displayStatus === 'none' || busy) return;
     let amount: number | undefined;
     if (status === 'partial') {
       const parsed = parseMajorAmountToMinor(partialAmount);
@@ -104,14 +106,33 @@ export function RentCalendar(props: {
       }
       amount = parsed;
     }
-    void setContractRentMonthStatus(calendar.contractId, selected.year, selected.month, status, amount)
-      .then((next) => {
-        setCalendar(next);
-        props.onChanged?.();
-      })
-      .catch((err: unknown) =>
-        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-      );
+    const run = (): void => {
+      setBusy(true);
+      void setContractRentMonthStatus(
+        calendar.contractId,
+        selected.year,
+        selected.month,
+        status,
+        amount,
+      )
+        .then((next) => {
+          setCalendar(next);
+          props.onChanged?.();
+        })
+        .catch((err: unknown) =>
+          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+        )
+        .finally(() => setBusy(false));
+    };
+    if (status === 'paid') {
+      confirmAction(tr.dashboard.collectPayment, tr.portfolio.collectConfirm, run);
+      return;
+    }
+    if (status === 'pending') {
+      confirmAction(tr.portfolio.revertPending, tr.portfolio.revertConfirm, run);
+      return;
+    }
+    run();
   }
 
   return (
@@ -218,8 +239,9 @@ export function RentCalendar(props: {
           <View style={styles.actions}>
             <Pressable
               accessibilityRole="button"
+              disabled={busy}
               onPress={() => applyStatus('paid')}
-              style={[styles.actionBtn, { backgroundColor: colors.statusSuccessBg }]}
+              style={[styles.actionBtn, { backgroundColor: colors.statusSuccessBg, opacity: busy ? 0.7 : 1 }]}
             >
               <Text style={[typography.caption, { color: colors.statusSuccessFg }]}>
                 {tr.portfolio.paid}
@@ -227,8 +249,9 @@ export function RentCalendar(props: {
             </Pressable>
             <Pressable
               accessibilityRole="button"
+              disabled={busy}
               onPress={() => applyStatus('partial')}
-              style={[styles.actionBtn, { backgroundColor: colors.statusWarningBg }]}
+              style={[styles.actionBtn, { backgroundColor: colors.statusWarningBg, opacity: busy ? 0.7 : 1 }]}
             >
               <Text style={[typography.caption, { color: colors.statusWarningFg }]}>
                 {tr.portfolio.partialShort}
@@ -236,8 +259,9 @@ export function RentCalendar(props: {
             </Pressable>
             <Pressable
               accessibilityRole="button"
+              disabled={busy}
               onPress={() => applyStatus('pending')}
-              style={[styles.actionBtn, { backgroundColor: colors.statusVacantBg }]}
+              style={[styles.actionBtn, { backgroundColor: colors.statusVacantBg, opacity: busy ? 0.7 : 1 }]}
             >
               <Text style={[typography.caption, { color: colors.statusVacantFg }]}>
                 {tr.portfolio.pending}

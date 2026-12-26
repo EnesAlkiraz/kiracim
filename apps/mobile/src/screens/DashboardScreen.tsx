@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -43,10 +42,12 @@ import {
   type PropertySummary,
   type RentPeriodSummary,
 } from '../services/api-client';
+import { getActiveCloudUser, isRemoteAuthEnabled } from '../services/cloud-session';
 import { isCloudDataActive } from '../services/local-data-store';
 import { formatHealthLine } from '../utils/health-copy';
 import { useColors } from '../theme/useColors';
 import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
+import { confirmAction } from '../utils/confirm-action';
 import { formatDateTr, formatMonthYearTr } from '../utils/format-date';
 import {
   hasOpenMaintenance,
@@ -191,6 +192,7 @@ export function DashboardScreen(props: {
   onAddProperty: () => void;
   onOpenProperty?: (propertyId: string) => void;
   onOpenReports?: () => void;
+  onOpenAccount?: () => void;
   refreshKey?: number;
 }): React.JSX.Element {
   const colors = useColors();
@@ -209,6 +211,7 @@ export function DashboardScreen(props: {
   const [errorText, setErrorText] = useState<string | null>(null);
   const [collectError, setCollectError] = useState<string | null>(null);
   const [collecting, setCollecting] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
   const [infoText, setInfoText] = useState<string | null>(null);
   const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
 
@@ -302,31 +305,32 @@ export function DashboardScreen(props: {
   function requestCollect(item: OverdueItem, event?: GestureResponderEvent): void {
     if (event) stopPress(event);
     if (collecting) return;
-    void saveCollection(item, amountByPeriod[item.period.id] ?? '');
+    confirmAction(tr.dashboard.collectPayment, tr.dashboard.collectConfirm, () => {
+      void saveCollection(item, amountByPeriod[item.period.id] ?? '');
+    });
   }
 
   function confirmSingleCollect(event?: GestureResponderEvent): void {
     if (event) stopPress(event);
     if (!singleCollect || collecting) return;
-    void saveCollection(singleCollect, singleAmount).then((saved) => {
-      if (saved) setSingleCollect(null);
+    confirmAction(tr.dashboard.collectPayment, tr.dashboard.collectConfirm, () => {
+      void saveCollection(singleCollect, singleAmount).then((saved) => {
+        if (saved) setSingleCollect(null);
+      });
     });
   }
 
   function requestRevert(item: OverdueItem): void {
-    Alert.alert(tr.dashboard.revertPending, tr.dashboard.revertConfirm, [
-      { text: tr.portfolio.cancel, style: 'cancel' },
-      {
-        text: tr.portfolio.confirmContinue,
-        onPress: () => {
-          void revertRentPeriodPayment(item.period.id, item.period.version)
-            .then(() => reload())
-            .catch((err: unknown) => {
-              setErrorText(err instanceof ApiClientError ? err.message : tr.dashboard.loadError);
-            });
-        },
-      },
-    ]);
+    if (collecting || busyAction) return;
+    confirmAction(tr.dashboard.revertPending, tr.dashboard.revertConfirm, () => {
+      setBusyAction(true);
+      void revertRentPeriodPayment(item.period.id, item.period.version)
+        .then(() => reload())
+        .catch((err: unknown) => {
+          setErrorText(err instanceof ApiClientError ? err.message : tr.dashboard.loadError);
+        })
+        .finally(() => setBusyAction(false));
+    });
   }
 
   function collectPayment(): void {
@@ -344,19 +348,16 @@ export function DashboardScreen(props: {
   }
 
   function confirmLoadSample(): void {
-    Alert.alert(tr.dashboard.loadSample, tr.dashboard.loadSampleConfirm, [
-      { text: tr.portfolio.cancel, style: 'cancel' },
-      {
-        text: tr.dashboard.loadSample,
-        onPress: () => {
-          void loadSampleAppData()
-            .then(() => reload())
-            .catch((err: unknown) => {
-              setErrorText(err instanceof ApiClientError ? err.message : tr.dashboard.loadError);
-            });
-        },
-      },
-    ]);
+    if (busyAction || collecting) return;
+    confirmAction(tr.dashboard.loadSample, tr.dashboard.loadSampleConfirm, () => {
+      setBusyAction(true);
+      void loadSampleAppData()
+        .then(() => reload())
+        .catch((err: unknown) => {
+          setErrorText(err instanceof ApiClientError ? err.message : tr.dashboard.loadError);
+        })
+        .finally(() => setBusyAction(false));
+    });
   }
 
   function openProperty(propertyId: string): void {
@@ -369,6 +370,27 @@ export function DashboardScreen(props: {
   const isEmptyPortfolio = Boolean(panel && panel.totalProperties === 0);
   const today = todayInTimeZone('Europe/Istanbul');
   const monthName = formatMonthYearTr(today, tr.dashboard.monthNames);
+  const supabaseReady = isRemoteAuthEnabled();
+  const cloudSignedIn = supabaseReady && (isCloudDataActive() || getActiveCloudUser() !== null);
+  const healthMode = !supabaseReady ? 'offline' : cloudSignedIn ? 'cloud' : 'guest';
+  const healthTitle =
+    healthMode === 'cloud'
+      ? tr.dashboard.healthTitleCloud
+      : healthMode === 'guest'
+        ? tr.dashboard.healthTitleGuest
+        : tr.dashboard.healthTitleOffline;
+  const healthHint =
+    healthMode === 'cloud'
+      ? tr.dashboard.healthHintCloud
+      : healthMode === 'guest'
+        ? tr.dashboard.healthHintGuest
+        : tr.dashboard.healthHintOffline;
+  const healthDotColor =
+    healthMode === 'cloud'
+      ? colors.statusSuccessFg
+      : healthMode === 'guest'
+        ? colors.statusWarningFg
+        : colors.textMuted;
 
   return (
     <ScrollView
@@ -411,14 +433,19 @@ export function DashboardScreen(props: {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={tr.dashboard.loadSample}
+            disabled={busyAction}
             onPress={confirmLoadSample}
             style={[
               styles.welcomeSecondary,
-              { borderColor: colors.borderDefault, backgroundColor: colors.bgSubtle },
+              {
+                borderColor: colors.borderDefault,
+                backgroundColor: colors.bgSubtle,
+                opacity: busyAction ? 0.7 : 1,
+              },
             ]}
           >
             <Text style={[typography.label, { color: colors.accentPrimary }]}>
-              {tr.dashboard.loadSample}
+              {busyAction ? tr.account.busy : tr.dashboard.loadSample}
             </Text>
           </Pressable>
         </View>
@@ -449,23 +476,28 @@ export function DashboardScreen(props: {
           </View>
 
           {health ? (
-            <View
+            <Pressable
+              accessibilityRole={healthMode === 'guest' ? 'button' : 'text'}
+              accessibilityLabel={healthTitle}
+              disabled={healthMode !== 'guest'}
+              onPress={() => {
+                if (healthMode === 'guest') props.onOpenAccount?.();
+              }}
               style={[
                 styles.healthCard,
                 styles.cardChrome,
                 { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
               ]}
             >
-              <Text style={[typography.label, { color: colors.textPrimary }]}>
-                {tr.dashboard.healthTitle}
-              </Text>
+              <View style={styles.healthTitleRow}>
+                <View style={[styles.healthDot, { backgroundColor: healthDotColor }]} />
+                <Text style={[typography.label, { color: colors.textPrimary }]}>{healthTitle}</Text>
+              </View>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
                 {formatHealthLine(tr.dashboard.healthLine, health)}
               </Text>
-              <Text style={[typography.caption, { color: colors.textMuted }]}>
-                {isCloudDataActive() ? tr.dashboard.healthHintCloud : tr.dashboard.healthHint}
-              </Text>
-            </View>
+              <Text style={[typography.caption, { color: colors.textMuted }]}>{healthHint}</Text>
+            </Pressable>
           ) : null}
 
           <View style={styles.grid}>
@@ -531,11 +563,15 @@ export function DashboardScreen(props: {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={tr.dashboard.collectPayment}
+                  disabled={collecting}
                   onPress={(event) => {
                     stopPress(event);
                     openSingleCollect(item);
                   }}
-                  style={[styles.alertBtn, { backgroundColor: colors.accentPrimary }]}
+                  style={[
+                    styles.alertBtn,
+                    { backgroundColor: colors.accentPrimary, opacity: collecting ? 0.7 : 1 },
+                  ]}
                 >
                   <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
                     {tr.dashboard.collectPayment}
@@ -765,11 +801,16 @@ export function DashboardScreen(props: {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={tr.dashboard.loadSample}
+              disabled={busyAction}
               onPress={confirmLoadSample}
               style={[
                 styles.actionBtn,
                 styles.actionGhost,
-                { borderColor: colors.borderDefault, backgroundColor: colors.bgSurface },
+                {
+                  borderColor: colors.borderDefault,
+                  backgroundColor: colors.bgSurface,
+                  opacity: busyAction ? 0.7 : 1,
+                },
               ]}
             >
               <Ionicons name="albums-outline" size={18} color={colors.accentPrimary} />
@@ -963,11 +1004,18 @@ export function DashboardScreen(props: {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={tr.dashboard.revertPending}
+                      disabled={busyAction || collecting}
                       onPress={(event) => {
                         stopPress(event);
                         requestRevert(item);
                       }}
-                      style={[styles.alertBtn, { backgroundColor: colors.statusWarningBg }]}
+                      style={[
+                        styles.alertBtn,
+                        {
+                          backgroundColor: colors.statusWarningBg,
+                          opacity: busyAction || collecting ? 0.7 : 1,
+                        },
+                      ]}
                     >
                       <Text style={[typography.label, { color: colors.statusWarningFg }]}>
                         {tr.dashboard.revertPending}
@@ -1110,6 +1158,16 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     padding: space[4],
     gap: space[1],
+  },
+  healthTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space[2],
+  },
+  healthDot: {
+    width: 8,
+    height: 8,
+    borderRadius: radius.pill,
   },
   monthRow: {
     minHeight: touchTarget.minHeight,

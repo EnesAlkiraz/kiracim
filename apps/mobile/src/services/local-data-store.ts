@@ -1123,10 +1123,27 @@ function migrateDb(db: LocalDatabase): LocalDatabase {
 async function persist(db: LocalDatabase, notify = true): Promise<void> {
   dbCache = db;
   await setAppStorageItem(storageKey(), JSON.stringify(db));
+  let cloudError: unknown = null;
   if (cloudBridge) {
-    await cloudBridge.push(db);
+    try {
+      await cloudBridge.push(db);
+    } catch (err) {
+      cloudError = err;
+    }
   }
   if (notify) notifyListeners();
+  if (cloudError) {
+    const message =
+      cloudError instanceof Error && cloudError.message.trim()
+        ? cloudError.message
+        : 'Kayıtlar buluta yazılamadı. Bağlantınızı kontrol edip tekrar deneyin.';
+    throw new Error(
+      message.toLocaleLowerCase('tr-TR').includes('bulut') ||
+        message.toLocaleLowerCase('tr-TR').includes('bağlantı')
+        ? message
+        : `Kayıtlar kaydedilemedi: ${message}`,
+    );
+  }
 }
 
 async function loadLocalSnapshot(key: string): Promise<LocalDatabase | null> {
@@ -2072,7 +2089,8 @@ export async function updateLocalContract(
     if (row.version !== version) throw new Error('Kayıt başka bir işlemle güncellenmiş.');
     if (input.startDate !== undefined) {
       row.startDate = input.startDate;
-      row.increaseMonth = parseYearMonth(input.startDate)?.month ?? row.increaseMonth;
+      const parsedMonth = parseYearMonth(input.startDate)?.month;
+      if (parsedMonth !== undefined) row.increaseMonth = parsedMonth;
     }
     if (input.endDate !== undefined) row.endDate = input.endDate;
     if (input.monthlyRentMinor !== undefined) {

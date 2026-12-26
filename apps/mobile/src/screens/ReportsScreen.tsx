@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatMoneyTr, todayInTimeZone } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
 import { MonthlyCashflowChart } from '../components/MonthlyCashflowChart';
@@ -16,7 +16,7 @@ import {
 import { useColors } from '../theme/useColors';
 import { downloadTextFile } from '../utils/download-text';
 import { yearlyReportHtml } from '../utils/print-yearly-report';
-import { printHtmlDocument } from '../utils/share-copy';
+import { printHtmlDocument, sharePlainText } from '../utils/share-copy';
 import { layout, radius, shadow, space, typography } from '../theme/tokens';
 
 const MONTH_NAMES = [
@@ -43,6 +43,7 @@ export function ReportsScreen(props: {
   const [yearly, setYearly] = useState<YearlyRentSummary | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [exportInfo, setExportInfo] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function reload(): Promise<void> {
     setErrorText(null);
@@ -60,6 +61,8 @@ export function ReportsScreen(props: {
   }, [props.refreshKey]);
 
   async function handleExport(format: 'csv' | 'json'): Promise<void> {
+    if (busy) return;
+    setBusy(true);
     setExportInfo(null);
     try {
       const body = await exportInsightsReport('rent_yield', format);
@@ -68,21 +71,48 @@ export function ReportsScreen(props: {
         body,
         format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json',
       );
-      if (!downloaded) {
-        setExportInfo(tr.reports.exportUnsupported);
+      if (downloaded) {
+        setExportInfo(format === 'csv' ? tr.reports.exportCsvReady : tr.reports.exportJsonReady);
         return;
       }
-      setExportInfo(format === 'csv' ? tr.reports.exportCsvReady : tr.reports.exportJsonReady);
+      const shared = await sharePlainText(
+        format === 'csv' ? tr.reports.exportCsv : tr.reports.exportJson,
+        body,
+      );
+      setExportInfo(
+        shared
+          ? format === 'csv'
+            ? tr.reports.exportCsvReady
+            : tr.reports.exportJsonReady
+          : tr.reports.exportUnsupported,
+      );
     } catch (err) {
       setErrorText(err instanceof ApiClientError ? err.message : tr.reports.loadError);
+    } finally {
+      setBusy(false);
     }
   }
 
-  function handlePrint(): void {
-    if (!yearly) return;
+  async function handlePrint(): Promise<void> {
+    if (busy) return;
+    if (!yearly) {
+      setExportInfo(tr.reports.loadError);
+      return;
+    }
+    setBusy(true);
     setExportInfo(null);
-    const printed = printHtmlDocument(yearlyReportHtml(yearly, yieldRows));
-    setExportInfo(printed ? tr.reports.printReady : tr.reports.printFailed);
+    try {
+      const html = yearlyReportHtml(yearly, yieldRows);
+      const printed = printHtmlDocument(html);
+      if (printed) {
+        setExportInfo(tr.reports.printReady);
+        return;
+      }
+      const shared = await sharePlainText(tr.reports.printReport, html.replace(/<[^>]+>/g, ' '));
+      setExportInfo(shared ? tr.reports.printReady : tr.reports.printFailed);
+    } finally {
+      setBusy(false);
+    }
   }
 
   const remainingMinor = yearly
@@ -220,7 +250,13 @@ export function ReportsScreen(props: {
               key={row.propertyId}
               accessibilityRole="button"
               accessibilityLabel={row.propertyName}
-              onPress={() => props.onOpenProperty?.(row.propertyId)}
+              onPress={() => {
+                if (!props.onOpenProperty) {
+                  setErrorText(tr.reports.loadError);
+                  return;
+                }
+                props.onOpenProperty(row.propertyId);
+              }}
               style={[
                 styles.card,
                 styles.cardChrome,
@@ -299,30 +335,52 @@ export function ReportsScreen(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tr.reports.exportCsv}
+          disabled={busy}
           onPress={() => void handleExport('csv')}
-          style={[styles.exportBtn, { borderColor: colors.borderDefault, backgroundColor: colors.bgSurface }]}
+          style={[
+            styles.exportBtn,
+            {
+              borderColor: colors.borderDefault,
+              backgroundColor: colors.bgSurface,
+              opacity: busy ? 0.7 : 1,
+            },
+          ]}
         >
           <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.reports.exportCsv}</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={tr.reports.exportJson}
+          disabled={busy}
           onPress={() => void handleExport('json')}
-          style={[styles.exportBtn, { borderColor: colors.borderDefault, backgroundColor: colors.bgSurface }]}
+          style={[
+            styles.exportBtn,
+            {
+              borderColor: colors.borderDefault,
+              backgroundColor: colors.bgSurface,
+              opacity: busy ? 0.7 : 1,
+            },
+          ]}
         >
           <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.reports.exportJson}</Text>
         </Pressable>
       </View>
-      {Platform.OS === 'web' ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={tr.reports.printReport}
-          onPress={() => handlePrint()}
-          style={[styles.exportBtn, { borderColor: colors.borderDefault, backgroundColor: colors.bgSurface }]}
-        >
-          <Text style={[typography.label, { color: colors.accentPrimary }]}>{tr.reports.printReport}</Text>
-        </Pressable>
-      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={tr.reports.printReport}
+        disabled={busy || !yearly}
+        onPress={() => void handlePrint()}
+        style={[
+          styles.exportBtn,
+          {
+            borderColor: colors.borderDefault,
+            backgroundColor: colors.bgSurface,
+            opacity: busy || !yearly ? 0.7 : 1,
+          },
+        ]}
+      >
+        <Text style={[typography.label, { color: colors.accentPrimary }]}>{tr.reports.printReport}</Text>
+      </Pressable>
       {exportInfo ? (
         <Text
           style={[

@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { tr } from '../locales/tr';
 import {
   ApiClientError,
@@ -15,9 +15,10 @@ import {
   type AccountProfile,
   type LocalDataHealth,
 } from '../services/api-client';
-import { isRemoteAuthEnabled } from '../services/cloud-session';
+import { getActiveCloudUser } from '../services/cloud-session';
 import { isCloudDataActive } from '../services/local-data-store';
 import { useColors } from '../theme/useColors';
+import { confirmAction } from '../utils/confirm-action';
 import { downloadTextFile } from '../utils/download-text';
 import { formatHealthLine } from '../utils/health-copy';
 import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
@@ -33,31 +34,52 @@ export function AccountScreen(props: {
   onSignedOut?: () => void;
 }): React.JSX.Element {
   const colors = useColors();
-  const remoteAuth = isRemoteAuthEnabled();
   const cloudData = isCloudDataActive();
+  const cloudSignedIn = getActiveCloudUser() !== null;
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<string | null>(null);
   const [dataFeedback, setDataFeedback] = useState<string | null>(null);
   const [health, setHealth] = useState<LocalDataHealth | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     const reloadHealth = (): void => {
-      void fetchLocalDataHealth().then(setHealth).catch(() => setHealth(null));
+      void fetchLocalDataHealth()
+        .then((row) => {
+          setHealth(row);
+          setHealthError(null);
+        })
+        .catch((err: unknown) => {
+          setHealth(null);
+          setHealthError(err instanceof ApiClientError ? err.message : tr.account.healthLoadError);
+        });
     };
     reloadHealth();
     return subscribeLocalData(reloadHealth);
   }, []);
 
   async function handleSaveProfile(): Promise<void> {
-    const next = await updateAccountProfile({
-      fullName: props.profileName.trim(),
-      email: props.profileEmail.trim(),
-    });
-    props.onProfileSaved(next);
-    setProfileFeedback(tr.local.profileSaved);
+    if (busy) return;
+    setBusy(true);
+    setProfileFeedback(null);
+    try {
+      const next = await updateAccountProfile({
+        fullName: props.profileName.trim(),
+        email: props.profileEmail.trim(),
+      });
+      props.onProfileSaved(next);
+      setProfileFeedback(tr.local.profileSaved);
+    } catch (err) {
+      setProfileFeedback(err instanceof ApiClientError ? err.message : tr.auth.genericError);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleExport(): Promise<void> {
+    if (busy) return;
+    setBusy(true);
     setDataFeedback(null);
     try {
       const body = await exportLocalDataBackup();
@@ -65,36 +87,60 @@ export function AccountScreen(props: {
       setDataFeedback(downloaded ? tr.account.exportReady : tr.account.exportUnsupported);
     } catch (err) {
       setDataFeedback(err instanceof ApiClientError ? err.message : tr.account.exportError);
+    } finally {
+      setBusy(false);
     }
   }
 
   function handleClearAll(): void {
-    Alert.alert(tr.account.clearAll, tr.account.clearAllConfirm, [
-      { text: tr.portfolio.cancel, style: 'cancel' },
-      {
-        text: tr.account.clearAll,
-        style: 'destructive',
-        onPress: () => {
-          void resetLocalAppData()
-            .then(() => props.onDataReset())
-            .then(() => setDataFeedback(tr.account.clearAllDone));
-        },
+    if (busy) return;
+    confirmAction(
+      tr.account.clearAll,
+      tr.account.clearAllConfirm,
+      () => {
+        setBusy(true);
+        void resetLocalAppData()
+          .then(() => props.onDataReset())
+          .then(() => setDataFeedback(tr.account.clearAllDone))
+          .catch((err: unknown) => {
+            setDataFeedback(err instanceof ApiClientError ? err.message : tr.auth.genericError);
+          })
+          .finally(() => setBusy(false));
       },
-    ]);
+      tr.account.clearAll,
+    );
   }
 
   function handleLoadSample(): void {
-    Alert.alert(tr.account.loadSample, tr.account.loadSampleConfirm, [
-      { text: tr.portfolio.cancel, style: 'cancel' },
-      {
-        text: tr.account.loadSample,
-        onPress: () => {
-          void loadSampleAppData()
-            .then(() => props.onDataReset())
-            .then(() => setDataFeedback(tr.account.loadSampleDone));
-        },
+    if (busy) return;
+    confirmAction(tr.account.loadSample, tr.account.loadSampleConfirm, () => {
+      setBusy(true);
+      void loadSampleAppData()
+        .then(() => props.onDataReset())
+        .then(() => setDataFeedback(tr.account.loadSampleDone))
+        .catch((err: unknown) => {
+          setDataFeedback(err instanceof ApiClientError ? err.message : tr.auth.genericError);
+        })
+        .finally(() => setBusy(false));
+    });
+  }
+
+  function handleLogout(): void {
+    if (busy) return;
+    confirmAction(
+      tr.auth.logoutAction,
+      tr.auth.logoutConfirm,
+      () => {
+        setBusy(true);
+        void logoutAccount()
+          .then(() => props.onSignedOut?.())
+          .catch((err: unknown) => {
+            setDataFeedback(err instanceof Error ? err.message : tr.auth.genericError);
+          })
+          .finally(() => setBusy(false));
       },
-    ]);
+      tr.auth.logoutAction,
+    );
   }
 
   const inputStyle = {
@@ -110,7 +156,7 @@ export function AccountScreen(props: {
       keyboardShouldPersistTaps="handled"
     >
       <Text style={[typography.caption, styles.groupLabel, { color: colors.textMuted }]}>
-        {remoteAuth ? tr.account.cloudProfileTitle : tr.local.profileTitle}
+        {cloudSignedIn ? tr.account.cloudProfileTitle : tr.local.profileTitle}
       </Text>
       <View
         style={[
@@ -161,23 +207,41 @@ export function AccountScreen(props: {
               style={[styles.input, inputStyle]}
             />
             {profileFeedback ? (
-              <Text style={[typography.caption, { color: colors.statusSuccessFg }]}>
+              <Text
+                style={[
+                  typography.caption,
+                  {
+                    color:
+                      profileFeedback === tr.local.profileSaved
+                        ? colors.statusSuccessFg
+                        : colors.statusDangerFg,
+                  },
+                ]}
+              >
                 {profileFeedback}
               </Text>
             ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={tr.portfolio.save}
+              disabled={busy}
               onPress={() => void handleSaveProfile()}
-              style={[styles.saveBtn, { backgroundColor: colors.accentPrimary }]}
+              style={[
+                styles.saveBtn,
+                { backgroundColor: colors.accentPrimary, opacity: busy ? 0.7 : 1 },
+              ]}
             >
               <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
-                {tr.portfolio.save}
+                {busy ? tr.account.busy : tr.portfolio.save}
               </Text>
             </Pressable>
           </View>
         ) : null}
       </View>
+
+      {healthError ? (
+        <Text style={[typography.caption, { color: colors.statusDangerFg }]}>{healthError}</Text>
+      ) : null}
 
       {health ? (
         <View
@@ -208,7 +272,12 @@ export function AccountScreen(props: {
           { backgroundColor: colors.bgSurface, borderColor: colors.borderDefault },
         ]}
       >
-        <Pressable accessibilityRole="button" onPress={() => void handleExport()} style={styles.row}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => void handleExport()}
+          style={[styles.row, { opacity: busy ? 0.7 : 1 }]}
+        >
           <Ionicons name="download-outline" size={18} color={colors.accentPrimary} />
           <Text style={[typography.body, styles.flex, { color: colors.textPrimary }]}>
             {tr.account.exportData}
@@ -216,32 +285,37 @@ export function AccountScreen(props: {
           <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
         </Pressable>
         <View style={[styles.divider, { backgroundColor: colors.borderDefault }]} />
-        <Pressable accessibilityRole="button" onPress={handleClearAll} style={styles.row}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={handleClearAll}
+          style={[styles.row, { opacity: busy ? 0.7 : 1 }]}
+        >
           <Ionicons name="trash-outline" size={18} color={colors.statusDangerFg} />
           <Text style={[typography.body, styles.flex, { color: colors.statusDangerFg }]}>
             {tr.account.clearAll}
           </Text>
         </Pressable>
         <View style={[styles.divider, { backgroundColor: colors.borderDefault }]} />
-        <Pressable accessibilityRole="button" onPress={handleLoadSample} style={styles.row}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={handleLoadSample}
+          style={[styles.row, { opacity: busy ? 0.7 : 1 }]}
+        >
           <Ionicons name="refresh-outline" size={18} color={colors.accentPrimary} />
           <Text style={[typography.body, styles.flex, { color: colors.textPrimary }]}>
             {tr.account.loadSample}
           </Text>
         </Pressable>
-        {remoteAuth ? (
+        {cloudSignedIn ? (
           <>
             <View style={[styles.divider, { backgroundColor: colors.borderDefault }]} />
             <Pressable
               accessibilityRole="button"
-              onPress={() => {
-                void logoutAccount()
-                  .then(() => props.onSignedOut?.())
-                  .catch((err: unknown) => {
-                    setDataFeedback(err instanceof Error ? err.message : tr.auth.genericError);
-                  });
-              }}
-              style={styles.row}
+              disabled={busy}
+              onPress={handleLogout}
+              style={[styles.row, { opacity: busy ? 0.7 : 1 }]}
             >
               <Ionicons name="log-out-outline" size={18} color={colors.accentPrimary} />
               <Text style={[typography.body, styles.flex, { color: colors.textPrimary }]}>

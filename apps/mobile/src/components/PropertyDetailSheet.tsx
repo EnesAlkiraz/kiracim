@@ -82,6 +82,7 @@ function rentStatusLabel(status: PropertyRentStatus): string {
 
 export function PropertyDetailSheet(props: {
   propertyId: string | null;
+  refreshKey?: number | undefined;
   onClose: () => void;
   onOpenContract?: (contractId: string) => void;
 }): React.JSX.Element {
@@ -106,6 +107,7 @@ export function PropertyDetailSheet(props: {
   const [expenseNote, setExpenseNote] = useState('');
   const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function reload(): Promise<void> {
     if (!props.propertyId) return;
@@ -142,10 +144,20 @@ export function PropertyDetailSheet(props: {
 
   useEffect(() => {
     if (props.propertyId) void reload();
-  }, [props.propertyId]);
+  }, [props.propertyId, props.refreshKey]);
+
+  async function runBusy(task: () => Promise<void>): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await task();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function saveFinance(): Promise<void> {
-    if (!property) return;
+    if (!property || busy) return;
     setErrorText(null);
     const rentMinor = parseRequiredRent(rent);
     if (rentMinor === null) {
@@ -159,23 +171,27 @@ export function PropertyDetailSheet(props: {
       return;
     }
     const day = Number.parseInt(paymentDay, 10);
-    await updateProperty(
-      property.id,
-      {
-        monthlyRentMinor: rentMinor,
-        duesMinor,
-        depositMinor,
-        paymentDay: Number.isFinite(day) ? day : property.paymentDay,
-      },
-      property.version,
-    );
-    await reload();
+    await runBusy(async () => {
+      await updateProperty(
+        property.id,
+        {
+          monthlyRentMinor: rentMinor,
+          duesMinor,
+          depositMinor,
+          paymentDay: Number.isFinite(day) ? day : property.paymentDay,
+        },
+        property.version,
+      );
+      await reload();
+    });
   }
 
   async function saveStatus(status: PropertyStatus): Promise<void> {
     if (!property) return;
-    await updateProperty(property.id, { status }, property.version);
-    await reload();
+    await runBusy(async () => {
+      await updateProperty(property.id, { status }, property.version);
+      await reload();
+    });
   }
 
   function requestStatusChange(status: PropertyStatus): void {
@@ -199,12 +215,13 @@ export function PropertyDetailSheet(props: {
   }
 
   function assignTenant(tenantId: string): void {
-    if (!property) return;
-    void assignTenantToProperty(property.id, tenantId)
-      .then(() => reload())
-      .catch((err: unknown) =>
-        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-      );
+    if (!property || busy) return;
+    void runBusy(async () => {
+      await assignTenantToProperty(property.id, tenantId);
+      await reload();
+    }).catch((err: unknown) =>
+      setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+    );
   }
 
   function requestAssignTenant(tenant: TenantSummary): void {
@@ -225,21 +242,24 @@ export function PropertyDetailSheet(props: {
   }
 
   function createAndAssignTenant(): void {
-    if (!property || !newTenantName.trim()) return;
+    if (!property || busy) return;
+    if (!newTenantName.trim()) {
+      setErrorText(tr.portfolio.tenantNameRequired);
+      return;
+    }
     const run = (): void => {
-      void createTenant({
-        fullName: newTenantName.trim(),
-        ...(newTenantPhone.trim() ? { phone: newTenantPhone.trim() } : {}),
-        propertyId: property.id,
-      })
-        .then(() => {
-          setNewTenantName('');
-          setNewTenantPhone('');
-          return reload();
-        })
-        .catch((err: unknown) =>
-          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-        );
+      void runBusy(async () => {
+        await createTenant({
+          fullName: newTenantName.trim(),
+          ...(newTenantPhone.trim() ? { phone: newTenantPhone.trim() } : {}),
+          propertyId: property.id,
+        });
+        setNewTenantName('');
+        setNewTenantPhone('');
+        await reload();
+      }).catch((err: unknown) =>
+        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+      );
     };
     if (property.tenantId) {
       confirmAction(tr.portfolio.assignTenant, tr.portfolio.assignOccupiedConfirm, run);
@@ -249,40 +269,45 @@ export function PropertyDetailSheet(props: {
   }
 
   function requestCollect(): void {
-    if (!rentStatus?.periodId) return;
+    if (!rentStatus?.periodId || busy) return;
     const parsed = parseMajorAmountToMinor(collectAmount);
     if (parsed === null || parsed <= 0) {
       setErrorText(tr.portfolio.collectInvalidAmount);
       return;
     }
     confirmAction(tr.dashboard.collectPayment, tr.portfolio.collectConfirm, () => {
-      void markRentPeriodPaid(rentStatus.periodId as string, rentStatus.version, parsed)
-        .then(() => reload())
-        .catch((err: unknown) =>
-          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-        );
+      void runBusy(async () => {
+        await markRentPeriodPaid(rentStatus.periodId as string, rentStatus.version, parsed);
+        await reload();
+      }).catch((err: unknown) =>
+        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+      );
     });
   }
 
   function requestRevert(): void {
-    if (!rentStatus?.periodId) return;
+    if (!rentStatus?.periodId || busy) return;
     confirmAction(tr.portfolio.revertPending, tr.portfolio.revertConfirm, () => {
-      void revertRentPeriodPayment(rentStatus.periodId as string, rentStatus.version)
-        .then(() => reload())
-        .catch((err: unknown) =>
-          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-        );
+      void runBusy(async () => {
+        await revertRentPeriodPayment(rentStatus.periodId as string, rentStatus.version);
+        await reload();
+      }).catch((err: unknown) =>
+        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+      );
     });
   }
 
   function openContract(): void {
-    if (!contractId || !props.onOpenContract) return;
+    if (!contractId || !props.onOpenContract) {
+      setErrorText(tr.portfolio.noContract);
+      return;
+    }
     props.onClose();
     props.onOpenContract(contractId);
   }
 
   function addExpense(): void {
-    if (!property) return;
+    if (!property || busy) return;
     if (!expenseTitle.trim()) {
       setErrorText(tr.portfolio.expenseTitleRequired);
       return;
@@ -297,50 +322,76 @@ export function PropertyDetailSheet(props: {
       return;
     }
     setErrorText(null);
-    void createExpense({
-      propertyId: property.id,
-      category: expenseCategory,
-      title: expenseTitle.trim(),
-      amountMinor: parsed,
-      date: expenseDate.trim(),
-      note: expenseNote.trim(),
-    })
-      .then(() => {
-        setExpenseTitle('');
-        setExpenseAmount('');
-        setExpenseNote('');
-        setExpenseDate(todayInTimeZone('Europe/Istanbul'));
-        return reload();
-      })
-      .catch((err: unknown) =>
-        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-      );
+    void runBusy(async () => {
+      await createExpense({
+        propertyId: property.id,
+        category: expenseCategory,
+        title: expenseTitle.trim(),
+        amountMinor: parsed,
+        date: expenseDate.trim(),
+        note: expenseNote.trim(),
+      });
+      setExpenseTitle('');
+      setExpenseAmount('');
+      setExpenseNote('');
+      setExpenseDate(todayInTimeZone('Europe/Istanbul'));
+      await reload();
+    }).catch((err: unknown) =>
+      setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+    );
   }
 
   function requestDeleteExpense(expense: ExpenseRecord): void {
+    if (busy) return;
     confirmAction(tr.portfolio.expenses, tr.portfolio.expenseDeleteConfirm, () => {
-      void deleteExpense(expense.id)
-        .then(() => reload())
-        .catch((err: unknown) =>
-          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-        );
+      void runBusy(async () => {
+        await deleteExpense(expense.id);
+        await reload();
+      }).catch((err: unknown) =>
+        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+      );
     });
   }
 
   function confirmRemoveProperty(): void {
-    if (!property) return;
+    if (!property || busy) return;
     confirmAction(
       tr.portfolio.archive,
       tr.portfolio.archivePropertyConfirm,
       () => {
-        void archiveProperty(property.id, property.version)
-          .then(() => props.onClose())
-          .catch((err: unknown) =>
-            setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-          );
+        void runBusy(async () => {
+          await archiveProperty(property.id, property.version);
+          props.onClose();
+        }).catch((err: unknown) =>
+          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+        );
       },
       tr.portfolio.archive,
     );
+  }
+
+  function requestRemoveTenant(): void {
+    if (!property || busy) return;
+    confirmAction(tr.portfolio.removeTenant, tr.portfolio.removeTenantConfirm, () => {
+      void runBusy(async () => {
+        await unassignTenantFromProperty(property.id);
+        await reload();
+      }).catch((err: unknown) =>
+        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+      );
+    });
+  }
+
+  function requestDeleteNote(noteId: string): void {
+    if (!property || busy) return;
+    confirmAction(tr.portfolio.maintenance, tr.portfolio.noteDeleteConfirm, () => {
+      void runBusy(async () => {
+        await deleteMaintenanceNote(property.id, noteId);
+        await reload();
+      }).catch((err: unknown) =>
+        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+      );
+    });
   }
 
   const inputStyle = {
@@ -385,6 +436,7 @@ export function PropertyDetailSheet(props: {
                 <Pressable
                   key={status}
                   accessibilityRole="button"
+                  disabled={busy}
                   onPress={() => requestStatusChange(status)}
                   style={[
                     styles.chip,
@@ -454,14 +506,17 @@ export function PropertyDetailSheet(props: {
           ) : null}
           <Pressable
             accessibilityRole="button"
+            disabled={busy}
             onPress={() =>
               void saveFinance().catch((err: unknown) =>
                 setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
               )
             }
-            style={[styles.saveBtn, { backgroundColor: colors.accentPrimary }]}
+            style={[styles.saveBtn, { backgroundColor: colors.accentPrimary, opacity: busy ? 0.7 : 1 }]}
           >
-            <Text style={[typography.label, { color: colors.accentOnPrimary }]}>{tr.portfolio.save}</Text>
+            <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+              {busy ? tr.account.busy : tr.portfolio.save}
+            </Text>
           </Pressable>
 
           <Text style={[typography.label, { color: colors.textPrimary }]}>{tr.portfolio.rentStatus}</Text>
@@ -521,8 +576,12 @@ export function PropertyDetailSheet(props: {
                   />
                   <Pressable
                     accessibilityRole="button"
+                    disabled={busy}
                     onPress={() => requestCollect()}
-                    style={[styles.saveBtn, { backgroundColor: colors.accentPrimary }]}
+                    style={[
+                      styles.saveBtn,
+                      { backgroundColor: colors.accentPrimary, opacity: busy ? 0.7 : 1 },
+                    ]}
                   >
                     <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
                       {tr.dashboard.collectPayment}
@@ -537,8 +596,9 @@ export function PropertyDetailSheet(props: {
                   ) : null}
                   <Pressable
                     accessibilityRole="button"
+                    disabled={busy}
                     onPress={() => requestRevert()}
-                    style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
+                    style={[styles.ghostBtn, { borderColor: colors.borderDefault, opacity: busy ? 0.7 : 1 }]}
                   >
                     <Text style={[typography.label, { color: colors.accentPrimary }]}>
                       {tr.portfolio.revertPending}
@@ -602,14 +662,9 @@ export function PropertyDetailSheet(props: {
           {property.tenantId ? (
             <Pressable
               accessibilityRole="button"
-              onPress={() =>
-                void unassignTenantFromProperty(property.id)
-                  .then(() => reload())
-                  .catch((err: unknown) =>
-                    setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-                  )
-              }
-              style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
+              disabled={busy}
+              onPress={() => requestRemoveTenant()}
+              style={[styles.ghostBtn, { borderColor: colors.borderDefault, opacity: busy ? 0.7 : 1 }]}
             >
               <Text style={[typography.label, { color: colors.statusDangerFg }]}>
                 {tr.portfolio.removeTenant}: {property.tenantName}
@@ -622,6 +677,7 @@ export function PropertyDetailSheet(props: {
               <Pressable
                 key={tenant.id}
                 accessibilityRole="button"
+                disabled={busy}
                 onPress={() => requestAssignTenant(tenant)}
                 style={[
                   styles.pick,
@@ -660,8 +716,9 @@ export function PropertyDetailSheet(props: {
           />
           <Pressable
             accessibilityRole="button"
+            disabled={busy}
             onPress={() => createAndAssignTenant()}
-            style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
+            style={[styles.ghostBtn, { borderColor: colors.borderDefault, opacity: busy ? 0.7 : 1 }]}
           >
             <Text style={[typography.label, { color: colors.accentPrimary }]}>
               {tr.portfolio.createAndAssign}
@@ -689,6 +746,7 @@ export function PropertyDetailSheet(props: {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={tr.portfolio.archive}
+                  disabled={busy}
                   onPress={() => requestDeleteExpense(expense)}
                   hitSlop={8}
                   style={styles.iconBtn}
@@ -764,8 +822,9 @@ export function PropertyDetailSheet(props: {
           />
           <Pressable
             accessibilityRole="button"
+            disabled={busy}
             onPress={() => addExpense()}
-            style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
+            style={[styles.ghostBtn, { borderColor: colors.borderDefault, opacity: busy ? 0.7 : 1 }]}
           >
             <Text style={[typography.label, { color: colors.accentPrimary }]}>
               {tr.portfolio.addExpense}
@@ -777,12 +836,14 @@ export function PropertyDetailSheet(props: {
             <View key={note.id} style={[styles.noteRow, { backgroundColor: colors.bgSubtle }]}>
               <Pressable
                 accessibilityRole="button"
+                disabled={busy}
                 onPress={() =>
-                  void toggleMaintenanceNote(property.id, note.id)
-                    .then(() => reload())
-                    .catch((err: unknown) =>
-                      setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-                    )
+                  void runBusy(async () => {
+                    await toggleMaintenanceNote(property.id, note.id);
+                    await reload();
+                  }).catch((err: unknown) =>
+                    setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+                  )
                 }
                 style={styles.flex}
               >
@@ -803,13 +864,8 @@ export function PropertyDetailSheet(props: {
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                onPress={() =>
-                  void deleteMaintenanceNote(property.id, note.id)
-                    .then(() => reload())
-                    .catch((err: unknown) =>
-                      setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-                    )
-                }
+                disabled={busy}
+                onPress={() => requestDeleteNote(note.id)}
                 hitSlop={8}
                 style={styles.iconBtn}
               >
@@ -827,26 +883,30 @@ export function PropertyDetailSheet(props: {
           />
           <Pressable
             accessibilityRole="button"
+            disabled={busy}
             onPress={() => {
-              if (!noteText.trim()) return;
-              void addMaintenanceNote(property.id, noteText)
-                .then(() => {
-                  setNoteText('');
-                  return reload();
-                })
-                .catch((err: unknown) =>
-                  setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-                );
+              if (!noteText.trim()) {
+                setErrorText(tr.portfolio.noteRequired);
+                return;
+              }
+              void runBusy(async () => {
+                await addMaintenanceNote(property.id, noteText);
+                setNoteText('');
+                await reload();
+              }).catch((err: unknown) =>
+                setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+              );
             }}
-            style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
+            style={[styles.ghostBtn, { borderColor: colors.borderDefault, opacity: busy ? 0.7 : 1 }]}
           >
             <Text style={[typography.label, { color: colors.accentPrimary }]}>{tr.portfolio.addNote}</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={tr.portfolio.archive}
+            disabled={busy}
             onPress={() => confirmRemoveProperty()}
-            style={[styles.ghostBtn, { borderColor: colors.borderDefault }]}
+            style={[styles.ghostBtn, { borderColor: colors.borderDefault, opacity: busy ? 0.7 : 1 }]}
           >
             <Text style={[typography.label, { color: colors.statusDangerFg }]}>{tr.portfolio.archive}</Text>
           </Pressable>

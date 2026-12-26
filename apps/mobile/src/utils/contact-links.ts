@@ -40,7 +40,29 @@ export function buildRentReminderMessage(input: {
   return `Sayın ${input.tenantName}, ${input.propertyName} için ${input.monthLabel} ayı ${amount} kira ödemenizin vadesi ${due} tarihindedir. Bilginize sunarız.`;
 }
 
+interface BrowserOpenHost {
+  open?: (url: string, target: string, features?: string) => unknown;
+  location?: { href: string };
+}
+
+function browserWindow(): BrowserOpenHost | undefined {
+  return (globalThis as unknown as { window?: BrowserOpenHost }).window;
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    const host = browserWindow();
+    if (!host) throw new Error('Bağlantı açılamadı.');
+    if (url.startsWith('https://') || url.startsWith('http://')) {
+      const opened = host.open?.(url, '_blank', 'noopener,noreferrer');
+      if (opened) return;
+    }
+    if (host.location) {
+      host.location.href = url;
+      return;
+    }
+    throw new Error('Bağlantı açılamadı.');
+  }
   const canOpen = await Linking.canOpenURL(url).catch(() => true);
   if (!canOpen) {
     await Linking.openURL(url);

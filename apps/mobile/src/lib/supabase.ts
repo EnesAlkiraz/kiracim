@@ -2,14 +2,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
 
-function readPublicEnv(name: 'EXPO_PUBLIC_SUPABASE_URL' | 'EXPO_PUBLIC_SUPABASE_ANON_KEY'): string {
-  const env = process.env as Record<string, string | undefined>;
-  const value = env[name];
+function trimEnv(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-const supabaseUrl = readPublicEnv('EXPO_PUBLIC_SUPABASE_URL');
-const supabaseAnonKey = readPublicEnv('EXPO_PUBLIC_SUPABASE_ANON_KEY');
+// Expo yalnızca `process.env.EXPO_PUBLIC_*` nokta erişimini web/native bundle'a gömer.
+// `process.env[name]` dinamik okuma üretim derlemesinde boş kalır.
+const supabaseUrl = trimEnv(process.env.EXPO_PUBLIC_SUPABASE_URL);
+const supabaseAnonKey = trimEnv(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
 
 export function isSupabaseConfigured(): boolean {
   return supabaseUrl.length > 0 && supabaseAnonKey.length > 0;

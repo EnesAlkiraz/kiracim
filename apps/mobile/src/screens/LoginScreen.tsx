@@ -19,6 +19,7 @@ import { radius, shadow, space, touchTarget, typography } from '../theme/tokens'
 
 export function LoginScreen(props: {
   onAuthenticated: (profile: AccountProfile) => void;
+  onCancel?: () => void;
 }): React.JSX.Element {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -166,6 +167,18 @@ export function LoginScreen(props: {
               {mode === 'login' ? tr.auth.switchToRegister : tr.auth.switchToLogin}
             </Text>
           </Pressable>
+          {props.onCancel ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tr.portfolio.cancel}
+              onPress={props.onCancel}
+              style={styles.switchBtn}
+            >
+              <Text style={[typography.label, { color: colors.textSecondary }]}>
+                {tr.portfolio.cancel}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

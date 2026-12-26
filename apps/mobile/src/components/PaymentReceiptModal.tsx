@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatMoneyTr } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
 import { FormSheet } from './FormSheet';
@@ -69,6 +69,7 @@ export function PaymentReceiptModal(props: {
   const [receipt, setReceipt] = useState<PaymentReceipt | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [infoText, setInfoText] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!props.periodId) {
@@ -88,27 +89,48 @@ export function PaymentReceiptModal(props: {
   }, [props.periodId]);
 
   async function handleCopy(): Promise<void> {
-    if (!receipt) return;
-    const ok = await copyTextToClipboard(receiptPlainText(receipt));
-    setInfoText(ok ? tr.portfolio.receiptCopied : tr.portfolio.receiptShareFallback);
+    if (!receipt || busy) return;
+    setBusy(true);
+    try {
+      const ok = await copyTextToClipboard(receiptPlainText(receipt));
+      setInfoText(ok ? tr.portfolio.receiptCopied : tr.portfolio.receiptShareFallback);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleShare(): Promise<void> {
-    if (!receipt) return;
-    const text = receiptPlainText(receipt);
-    const shared = await sharePlainText(tr.portfolio.receiptTitle, text);
-    if (shared) {
-      setInfoText(tr.portfolio.receiptShared);
-      return;
+    if (!receipt || busy) return;
+    setBusy(true);
+    try {
+      const text = receiptPlainText(receipt);
+      const shared = await sharePlainText(tr.portfolio.receiptTitle, text);
+      if (shared) {
+        setInfoText(tr.portfolio.receiptShared);
+        return;
+      }
+      const copied = await copyTextToClipboard(text);
+      setInfoText(copied ? tr.portfolio.receiptShareFallback : tr.portfolio.receiptLoadError);
+    } finally {
+      setBusy(false);
     }
-    const copied = await copyTextToClipboard(text);
-    setInfoText(copied ? tr.portfolio.receiptShareFallback : tr.portfolio.receiptLoadError);
   }
 
-  function handlePrint(): void {
-    if (!receipt) return;
-    const printed = printHtmlDocument(receiptHtml(receipt));
-    if (!printed) setInfoText(tr.portfolio.receiptPrintFailed);
+  async function handlePrint(): Promise<void> {
+    if (!receipt || busy) return;
+    setBusy(true);
+    try {
+      const printed = printHtmlDocument(receiptHtml(receipt));
+      if (printed) {
+        setInfoText(tr.portfolio.receiptPrint);
+        return;
+      }
+      const text = receiptPlainText(receipt);
+      const shared = await sharePlainText(tr.portfolio.receiptTitle, text);
+      setInfoText(shared ? tr.portfolio.receiptShared : tr.portfolio.receiptPrintFailed);
+    } finally {
+      setBusy(false);
+    }
   }
 
   const currency = (receipt?.currency ?? 'TRY') as CurrencyCode;
@@ -158,8 +180,9 @@ export function PaymentReceiptModal(props: {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={tr.portfolio.receiptCopy}
+            disabled={busy}
             onPress={() => void handleCopy()}
-            style={[styles.btn, { backgroundColor: colors.accentPrimary }]}
+            style={[styles.btn, { backgroundColor: colors.accentPrimary, opacity: busy ? 0.7 : 1 }]}
           >
             <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
               {tr.portfolio.receiptCopy}
@@ -168,25 +191,25 @@ export function PaymentReceiptModal(props: {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={tr.portfolio.receiptShare}
+            disabled={busy}
             onPress={() => void handleShare()}
-            style={[styles.btn, styles.ghost, { borderColor: colors.borderDefault }]}
+            style={[styles.btn, styles.ghost, { borderColor: colors.borderDefault, opacity: busy ? 0.7 : 1 }]}
           >
             <Text style={[typography.label, { color: colors.accentPrimary }]}>
               {tr.portfolio.receiptShare}
             </Text>
           </Pressable>
-          {Platform.OS === 'web' ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={tr.portfolio.receiptPrint}
-              onPress={() => handlePrint()}
-              style={[styles.btn, styles.ghost, { borderColor: colors.borderDefault }]}
-            >
-              <Text style={[typography.label, { color: colors.accentPrimary }]}>
-                {tr.portfolio.receiptPrint}
-              </Text>
-            </Pressable>
-          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={tr.portfolio.receiptPrint}
+            disabled={busy}
+            onPress={() => void handlePrint()}
+            style={[styles.btn, styles.ghost, { borderColor: colors.borderDefault, opacity: busy ? 0.7 : 1 }]}
+          >
+            <Text style={[typography.label, { color: colors.accentPrimary }]}>
+              {tr.portfolio.receiptPrint}
+            </Text>
+          </Pressable>
         </View>
       ) : null}
       {infoText ? (

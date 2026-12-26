@@ -7,8 +7,9 @@ export function confirmAction(
   confirmLabel?: string,
 ): void {
   if (Platform.OS === 'web') {
+    const host = globalThis as unknown as { confirm?: (value: string) => boolean };
     const confirmed =
-      typeof globalThis.confirm === 'function' ? globalThis.confirm(`${title}\n\n${message}`) : true;
+      typeof host.confirm === 'function' ? host.confirm(`${title}\n\n${message}`) : true;
     if (confirmed) onConfirm();
     return;
   }
