@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import type React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -210,8 +210,15 @@ export function DashboardScreen(props: {
   const [amountByPeriod, setAmountByPeriod] = useState<Record<string, string>>({});
   const [errorText, setErrorText] = useState<string | null>(null);
   const [collectError, setCollectError] = useState<string | null>(null);
-  const [collecting, setCollecting] = useState(false);
+  const [collectingPeriodId, setCollectingPeriodId] = useState<string | null>(null);
+  const collectingPeriodIdRef = useRef<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+  const collecting = collectingPeriodId !== null;
+
+  function setCollectingLock(periodId: string | null): void {
+    collectingPeriodIdRef.current = periodId;
+    setCollectingPeriodId(periodId);
+  }
   const [infoText, setInfoText] = useState<string | null>(null);
   const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
 
@@ -266,28 +273,36 @@ export function DashboardScreen(props: {
     void reload();
   }, [props.refreshKey]);
 
+  function latestCollectItem(item: OverdueItem): OverdueItem {
+    return (
+      collectable.find((row) => row.period.id === item.period.id) ??
+      overdue.find((row) => row.period.id === item.period.id) ??
+      item
+    );
+  }
+
   function openSingleCollect(item: OverdueItem): void {
+    const latest = latestCollectItem(item);
     setCollectError(null);
-    setSingleAmount(majorFromMinor(remainingMinor(item.period)));
-    setSingleCollect(item);
+    setSingleAmount(majorFromMinor(remainingMinor(latest.period)));
+    setSingleCollect(latest);
   }
 
   async function saveCollection(item: OverdueItem, amountText: string): Promise<boolean> {
     const parsed = parseMajorAmountToMinor(amountText);
     if (parsed === null || parsed <= 0) {
       setCollectError(tr.dashboard.collectInvalidAmount);
+      setCollectingLock(null);
       return false;
     }
-    const latest =
-      collectable.find((row) => row.period.id === item.period.id) ??
-      overdue.find((row) => row.period.id === item.period.id) ??
-      item;
-    setCollecting(true);
+    if (collectingPeriodIdRef.current) return false;
+    const latest = latestCollectItem(item);
+    let saved = false;
+    setCollectingLock(latest.period.id);
     setCollectError(null);
     try {
       await markRentPeriodPaid(latest.period.id, latest.period.version, parsed);
-      await reload();
-      return true;
+      saved = true;
     } catch (err) {
       setCollectError(err instanceof ApiClientError ? err.message : tr.dashboard.loadError);
       const rows = await reload();
@@ -296,27 +311,37 @@ export function DashboardScreen(props: {
         setSingleCollect((current) => (current?.period.id === fresh.period.id ? fresh : current));
         setSingleAmount(majorFromMinor(remainingMinor(fresh.period)));
       }
-      return false;
     } finally {
-      setCollecting(false);
+      setCollectingLock(null);
     }
+    if (saved) {
+      await reload();
+      return true;
+    }
+    return false;
   }
 
   function requestCollect(item: OverdueItem, event?: GestureResponderEvent): void {
     if (event) stopPress(event);
-    if (collecting) return;
+    if (collectingPeriodIdRef.current) return;
     confirmAction(tr.dashboard.collectPayment, tr.dashboard.collectConfirm, () => {
-      void saveCollection(item, amountByPeriod[item.period.id] ?? '');
+      void saveCollection(item, amountByPeriod[item.period.id] ?? '').finally(() => {
+        setCollectingLock(null);
+      });
     });
   }
 
   function confirmSingleCollect(event?: GestureResponderEvent): void {
     if (event) stopPress(event);
-    if (!singleCollect || collecting) return;
+    if (!singleCollect || collectingPeriodIdRef.current) return;
     confirmAction(tr.dashboard.collectPayment, tr.dashboard.collectConfirm, () => {
-      void saveCollection(singleCollect, singleAmount).then((saved) => {
-        if (saved) setSingleCollect(null);
-      });
+      void saveCollection(singleCollect, singleAmount)
+        .then((saved) => {
+          if (saved) setSingleCollect(null);
+        })
+        .finally(() => {
+          setCollectingLock(null);
+        });
     });
   }
 
@@ -563,14 +588,17 @@ export function DashboardScreen(props: {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={tr.dashboard.collectPayment}
-                  disabled={collecting}
+                  disabled={collectingPeriodId === item.period.id}
                   onPress={(event) => {
                     stopPress(event);
                     openSingleCollect(item);
                   }}
                   style={[
                     styles.alertBtn,
-                    { backgroundColor: colors.accentPrimary, opacity: collecting ? 0.7 : 1 },
+                    {
+                      backgroundColor: colors.accentPrimary,
+                      opacity: collectingPeriodId === item.period.id ? 0.7 : 1,
+                    },
                   ]}
                 >
                   <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
@@ -890,11 +918,14 @@ export function DashboardScreen(props: {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={tr.dashboard.collectConfirmAction}
-              disabled={collecting}
+              disabled={collectingPeriodId === singleCollect.period.id}
               onPress={(event) => confirmSingleCollect(event)}
               style={[
                 styles.alertBtn,
-                { backgroundColor: colors.accentPrimary, opacity: collecting ? 0.7 : 1 },
+                {
+                  backgroundColor: colors.accentPrimary,
+                  opacity: collectingPeriodId === singleCollect.period.id ? 0.7 : 1,
+                },
               ]}
             >
               <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
@@ -974,11 +1005,14 @@ export function DashboardScreen(props: {
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={tr.dashboard.collectPayment}
-                        disabled={collecting}
+                        disabled={collectingPeriodId === item.period.id}
                         onPress={(event) => requestCollect(item, event)}
                         style={[
                           styles.alertBtn,
-                          { backgroundColor: colors.accentPrimary, opacity: collecting ? 0.7 : 1 },
+                          {
+                            backgroundColor: colors.accentPrimary,
+                            opacity: collectingPeriodId === item.period.id ? 0.7 : 1,
+                          },
                         ]}
                       >
                         <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
