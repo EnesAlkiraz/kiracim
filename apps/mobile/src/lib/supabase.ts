@@ -2,14 +2,32 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
 
-function trimEnv(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : '';
+// Expo yalnızca `process.env.EXPO_PUBLIC_*` nokta erişimini web/native bundle'a gömer.
+// `process.env[name]` veya destructuring üretim derlemesinde boş kalır.
+const supabaseUrlEnv: unknown = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const supabaseAnonKeyEnv: unknown = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+const supabaseUrlRaw = typeof supabaseUrlEnv === 'string' ? supabaseUrlEnv.trim() : '';
+const supabaseAnonKeyRaw = typeof supabaseAnonKeyEnv === 'string' ? supabaseAnonKeyEnv.trim() : '';
+
+function sanitizePublicEnv(raw: string): string {
+  let value = raw.trim();
+  if (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  const markdownLink = /^\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/.exec(value);
+  if (markdownLink?.[2]) {
+    value = markdownLink[2].trim();
+  } else if (value.startsWith('[') && value.endsWith(']') && value.includes('://')) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
 }
 
-// Expo yalnızca `process.env.EXPO_PUBLIC_*` nokta erişimini web/native bundle'a gömer.
-// `process.env[name]` dinamik okuma üretim derlemesinde boş kalır.
-const supabaseUrl = trimEnv(process.env.EXPO_PUBLIC_SUPABASE_URL);
-const supabaseAnonKey = trimEnv(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
+const supabaseUrl = sanitizePublicEnv(supabaseUrlRaw);
+const supabaseAnonKey = sanitizePublicEnv(supabaseAnonKeyRaw);
 
 export function isSupabaseConfigured(): boolean {
   return supabaseUrl.length > 0 && supabaseAnonKey.length > 0;
