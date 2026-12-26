@@ -304,7 +304,6 @@ export function AuthScreen(): React.JSX.Element {
           onChange={(next) => {
             setOpenContractId(null);
             setSection(next);
-            if (next === 'dashboard') setDashboardKey((value) => value + 1);
           }}
         />
       </View>

@@ -20,6 +20,7 @@ import { ReceiptButton } from '../components/ReceiptButton';
 import { ReminderActions } from '../components/ReminderActions';
 import { listDistricts, listProvinces } from '../data/tr-locations';
 import { loadOfflineSnapshot, saveOfflineProperties } from '../services/offline-cache';
+import { getLocalCacheGeneration } from '../services/local-data-store';
 import { tr } from '../locales/tr';
 import {
   ApiClientError,
@@ -74,6 +75,21 @@ function statusLabel(status: PropertyStatus): string {
   return tr.portfolio.vacant;
 }
 
+interface PortfolioViewSnapshot {
+  generation: number;
+  properties: PropertySummary[];
+  tenants: TenantSummary[];
+  rentStatusById: Record<string, PropertyRentStatus>;
+}
+
+let portfolioViewSnapshot: PortfolioViewSnapshot | null = null;
+
+function readPortfolioViewSnapshot(): PortfolioViewSnapshot | null {
+  if (!portfolioViewSnapshot) return null;
+  if (portfolioViewSnapshot.generation !== getLocalCacheGeneration()) return null;
+  return portfolioViewSnapshot;
+}
+
 function rentBadgeTone(
   kind: RentBadgeKind,
   colors: ReturnType<typeof useColors>,
@@ -100,11 +116,15 @@ export function PortfolioScreen(props: {
   onOpenConsumed?: () => void;
 }): React.JSX.Element {
   const colors = useColors();
+  const cachedView = readPortfolioViewSnapshot();
   const [tab, setTab] = useState<'properties' | 'tenants'>('properties');
   const [query, setQuery] = useState('');
-  const [properties, setProperties] = useState<PropertySummary[]>([]);
-  const [rentStatusById, setRentStatusById] = useState<Record<string, PropertyRentStatus>>({});
-  const [tenants, setTenants] = useState<TenantSummary[]>([]);
+  const [properties, setProperties] = useState<PropertySummary[]>(cachedView?.properties ?? []);
+  const [rentStatusById, setRentStatusById] = useState<Record<string, PropertyRentStatus>>(
+    cachedView?.rentStatusById ?? {},
+  );
+  const [tenants, setTenants] = useState<TenantSummary[]>(cachedView?.tenants ?? []);
+  const [hasLoaded, setHasLoaded] = useState(Boolean(cachedView));
   const [detailPropertyId, setDetailPropertyId] = useState<string | null>(null);
   const [detailTenant, setDetailTenant] = useState<TenantSummary | null>(null);
   const [tenantRentStatus, setTenantRentStatus] = useState<PropertyRentStatus | null>(null);
@@ -149,6 +169,7 @@ export function PortfolioScreen(props: {
       ]);
       setProperties(propertyRows);
       setTenants(tenantRows);
+      setHasLoaded(true);
       if (tab === 'properties') await saveOfflineProperties(propertyRows);
       const rented = propertyRows.filter((item) => item.status === 'rented');
       const statusEntries = await Promise.all(
@@ -167,6 +188,14 @@ export function PortfolioScreen(props: {
         if (entry) nextStatus[entry[0]] = entry[1];
       }
       setRentStatusById(nextStatus);
+      if (tab === 'properties' && query.trim().length === 0) {
+        portfolioViewSnapshot = {
+          generation: getLocalCacheGeneration(),
+          properties: propertyRows,
+          tenants: tenantRows,
+          rentStatusById: nextStatus,
+        };
+      }
     } catch (err) {
       if (tab === 'properties') {
         const snapshot = await loadOfflineSnapshot();
@@ -174,9 +203,11 @@ export function PortfolioScreen(props: {
           setProperties(snapshot.properties);
           setRentStatusById({});
           setErrorText(null);
+          setHasLoaded(true);
           return;
         }
       }
+      setHasLoaded(true);
       setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError);
     }
   }
@@ -599,7 +630,9 @@ export function PortfolioScreen(props: {
 
         {tab === 'properties' ? (
           <>
-            {properties.length === 0 ? <EmptyState message={tr.portfolio.emptyProperties} /> : null}
+            {hasLoaded && properties.length === 0 ? (
+              <EmptyState message={tr.portfolio.emptyProperties} />
+            ) : null}
             {properties.map((item) => {
               const rented = item.status === 'rented';
               const renovation = item.status === 'renovation';
@@ -733,7 +766,9 @@ export function PortfolioScreen(props: {
           </>
         ) : (
           <>
-            {tenants.length === 0 ? <EmptyState message={tr.portfolio.emptyTenants} /> : null}
+            {hasLoaded && tenants.length === 0 ? (
+              <EmptyState message={tr.portfolio.emptyTenants} />
+            ) : null}
             {tenants.map((item) => (
               <View
                 key={item.id}

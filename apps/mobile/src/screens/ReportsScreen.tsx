@@ -13,11 +13,26 @@ import {
   type RentYieldRow,
   type YearlyRentSummary,
 } from '../services/api-client';
+import { getLocalCacheGeneration } from '../services/local-data-store';
 import { useColors } from '../theme/useColors';
 import { downloadTextFile } from '../utils/download-text';
 import { yearlyReportHtml } from '../utils/print-yearly-report';
 import { printHtmlDocument, sharePlainText } from '../utils/share-copy';
 import { layout, radius, shadow, space, typography } from '../theme/tokens';
+
+interface ReportsViewSnapshot {
+  generation: number;
+  yieldRows: RentYieldRow[];
+  yearly: YearlyRentSummary | null;
+}
+
+let reportsViewSnapshot: ReportsViewSnapshot | null = null;
+
+function readReportsViewSnapshot(): ReportsViewSnapshot | null {
+  if (!reportsViewSnapshot) return null;
+  if (reportsViewSnapshot.generation !== getLocalCacheGeneration()) return null;
+  return reportsViewSnapshot;
+}
 
 const MONTH_NAMES = [
   'Oca',
@@ -39,8 +54,10 @@ export function ReportsScreen(props: {
   onOpenProperty?: (propertyId: string) => void;
 }): React.JSX.Element {
   const colors = useColors();
-  const [yieldRows, setYieldRows] = useState<RentYieldRow[]>([]);
-  const [yearly, setYearly] = useState<YearlyRentSummary | null>(null);
+  const cachedView = readReportsViewSnapshot();
+  const [yieldRows, setYieldRows] = useState<RentYieldRow[]>(cachedView?.yieldRows ?? []);
+  const [yearly, setYearly] = useState<YearlyRentSummary | null>(cachedView?.yearly ?? null);
+  const [hasLoaded, setHasLoaded] = useState(Boolean(cachedView));
   const [errorText, setErrorText] = useState<string | null>(null);
   const [exportInfo, setExportInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,7 +68,14 @@ export function ReportsScreen(props: {
       const [rows, summary] = await Promise.all([fetchRentYieldReport(), fetchYearlySummary('TRY')]);
       setYieldRows(rows);
       setYearly(summary);
+      setHasLoaded(true);
+      reportsViewSnapshot = {
+        generation: getLocalCacheGeneration(),
+        yieldRows: rows,
+        yearly: summary,
+      };
     } catch (err) {
+      setHasLoaded(true);
       setErrorText(err instanceof ApiClientError ? err.message : tr.reports.loadError);
     }
   }
@@ -236,7 +260,7 @@ export function ReportsScreen(props: {
       ) : null}
 
       <Text style={[typography.label, { color: colors.textSecondary }]}>{tr.reports.rentYield}</Text>
-      {yieldRows.length === 0 ? (
+      {hasLoaded && yieldRows.length === 0 ? (
         <Text style={[typography.body, { color: colors.textMuted }]}>{tr.reports.empty}</Text>
       ) : (
         yieldRows.map((row) => {

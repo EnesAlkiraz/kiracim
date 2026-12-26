@@ -15,7 +15,7 @@ export function ReceiptButton(props: {
       accessibilityLabel={tr.portfolio.receipt}
       disabled={props.disabled === true}
       onPress={(event: GestureResponderEvent) => {
-        event.stopPropagation();
+        event?.stopPropagation?.();
         if (props.disabled) return;
         props.onPress();
       }}

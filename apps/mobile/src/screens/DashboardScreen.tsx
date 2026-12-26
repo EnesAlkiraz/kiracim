@@ -13,6 +13,7 @@ import {
 import { formatMoneyTr, parseMajorAmountToMinor, todayInTimeZone } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
 import { ActivityTimeline } from '../components/ActivityTimeline';
+import { ConfirmSheet } from '../components/ConfirmSheet';
 import { EmptyState } from '../components/EmptyState';
 import { FormSheet } from '../components/FormSheet';
 import { PaymentReceiptModal } from '../components/PaymentReceiptModal';
@@ -43,7 +44,12 @@ import {
   type RentPeriodSummary,
 } from '../services/api-client';
 import { getActiveCloudUser, isRemoteAuthEnabled } from '../services/cloud-session';
-import { isCloudDataActive } from '../services/local-data-store';
+import {
+  getLocalCacheGeneration,
+  isCloudDataActive,
+  isLocalMemoryReady,
+  subscribeLocalData,
+} from '../services/local-data-store';
 import { formatHealthLine } from '../utils/health-copy';
 import { useColors } from '../theme/useColors';
 import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
@@ -105,8 +111,15 @@ function propertyHeading(propertyName: string, unitLabel: string): string {
   return `${property} · ${unit}`;
 }
 
-function stopPress(event: GestureResponderEvent): void {
-  event.stopPropagation();
+function stopPress(event?: GestureResponderEvent): void {
+  event?.stopPropagation?.();
+}
+
+function paymentStatusOf(
+  status: PropertyRentStatus['paymentStatus'],
+): RentPeriodSummary['paymentStatus'] {
+  if (status === 'paid' || status === 'partial') return status;
+  return 'pending';
 }
 
 function majorFromMinor(value: number): string {
@@ -188,6 +201,26 @@ function reminderMonthLabel(dueDate: string | null): string {
   return formatMonthYearTr(dueDate, tr.dashboard.monthNames);
 }
 
+interface DashboardViewSnapshot {
+  generation: number;
+  panel: PanelSummary | null;
+  overdue: OverdueItem[];
+  collectable: OverdueItem[];
+  monthRows: MonthRentRow[];
+  maintenanceAlerts: PropertySummary[];
+  lifecycleAlerts: LifecycleAlert[];
+  activity: ActivityEvent[];
+  health: LocalDataHealth | null;
+}
+
+let dashboardViewSnapshot: DashboardViewSnapshot | null = null;
+
+function readDashboardViewSnapshot(): DashboardViewSnapshot | null {
+  if (!dashboardViewSnapshot) return null;
+  if (dashboardViewSnapshot.generation !== getLocalCacheGeneration()) return null;
+  return dashboardViewSnapshot;
+}
+
 export function DashboardScreen(props: {
   onAddProperty: () => void;
   onOpenProperty?: (propertyId: string) => void;
@@ -196,31 +229,43 @@ export function DashboardScreen(props: {
   refreshKey?: number;
 }): React.JSX.Element {
   const colors = useColors();
-  const [panel, setPanel] = useState<PanelSummary | null>(null);
-  const [overdue, setOverdue] = useState<OverdueItem[]>([]);
-  const [collectable, setCollectable] = useState<OverdueItem[]>([]);
-  const [monthRows, setMonthRows] = useState<MonthRentRow[]>([]);
-  const [maintenanceAlerts, setMaintenanceAlerts] = useState<PropertySummary[]>([]);
-  const [lifecycleAlerts, setLifecycleAlerts] = useState<LifecycleAlert[]>([]);
-  const [activity, setActivity] = useState<ActivityEvent[]>([]);
-  const [health, setHealth] = useState<LocalDataHealth | null>(null);
+  const cachedView = readDashboardViewSnapshot();
+  const [panel, setPanel] = useState<PanelSummary | null>(cachedView?.panel ?? null);
+  const [overdue, setOverdue] = useState<OverdueItem[]>(cachedView?.overdue ?? []);
+  const [collectable, setCollectable] = useState<OverdueItem[]>(cachedView?.collectable ?? []);
+  const [monthRows, setMonthRows] = useState<MonthRentRow[]>(cachedView?.monthRows ?? []);
+  const [maintenanceAlerts, setMaintenanceAlerts] = useState<PropertySummary[]>(
+    cachedView?.maintenanceAlerts ?? [],
+  );
+  const [lifecycleAlerts, setLifecycleAlerts] = useState<LifecycleAlert[]>(
+    cachedView?.lifecycleAlerts ?? [],
+  );
+  const [activity, setActivity] = useState<ActivityEvent[]>(cachedView?.activity ?? []);
+  const [health, setHealth] = useState<LocalDataHealth | null>(cachedView?.health ?? null);
   const [collectOpen, setCollectOpen] = useState(false);
   const [singleCollect, setSingleCollect] = useState<OverdueItem | null>(null);
   const [singleAmount, setSingleAmount] = useState('');
   const [amountByPeriod, setAmountByPeriod] = useState<Record<string, string>>({});
   const [errorText, setErrorText] = useState<string | null>(null);
   const [collectError, setCollectError] = useState<string | null>(null);
-  const [collectingPeriodId, setCollectingPeriodId] = useState<string | null>(null);
-  const collectingPeriodIdRef = useRef<string | null>(null);
+  const [payingPeriodId, setPayingPeriodId] = useState<string | null>(null);
+  const payingPeriodIdRef = useRef<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
-  const collecting = collectingPeriodId !== null;
-
-  function setCollectingLock(periodId: string | null): void {
-    collectingPeriodIdRef.current = periodId;
-    setCollectingPeriodId(periodId);
-  }
+  const [pendingListCollect, setPendingListCollect] = useState<OverdueItem | null>(null);
+  const [pendingRevert, setPendingRevert] = useState<OverdueItem | null>(null);
   const [infoText, setInfoText] = useState<string | null>(null);
+  const [bannerTone, setBannerTone] = useState<'success' | 'error' | 'info'>('info');
   const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
+
+  function setPayingLock(periodId: string | null): void {
+    payingPeriodIdRef.current = periodId;
+    setPayingPeriodId(periodId);
+  }
+
+  function showBanner(text: string, tone: 'success' | 'error' | 'info' = 'info'): void {
+    setBannerTone(tone);
+    setInfoText(text);
+  }
 
   function defaultAmounts(items: OverdueItem[]): Record<string, string> {
     const next: Record<string, string> = {};
@@ -242,26 +287,36 @@ export function DashboardScreen(props: {
         fetchLocalDataHealth(),
       ]);
       const today = todayInTimeZone('Europe/Istanbul');
+      const nextOverdue = collectableRows.filter(
+        (item) =>
+          item.period.dueDate < today &&
+          (item.period.paymentStatus === 'pending' || item.period.paymentStatus === 'partial'),
+      );
+      const nextMonthRows = await loadMonthRentRows(properties);
+      const nextMaintenance = properties.filter(
+        (property) =>
+          property.status === 'renovation' || hasOpenMaintenance(property.maintenanceNotes),
+      );
       setPanel(fresh);
       setCollectable(collectableRows);
-      setOverdue(
-        collectableRows.filter(
-          (item) =>
-            item.period.dueDate < today &&
-            (item.period.paymentStatus === 'pending' || item.period.paymentStatus === 'partial'),
-        ),
-      );
+      setOverdue(nextOverdue);
       setAmountByPeriod(defaultAmounts(collectableRows));
-      setMonthRows(await loadMonthRentRows(properties));
-      setMaintenanceAlerts(
-        properties.filter(
-          (property) =>
-            property.status === 'renovation' || hasOpenMaintenance(property.maintenanceNotes),
-        ),
-      );
+      setMonthRows(nextMonthRows);
+      setMaintenanceAlerts(nextMaintenance);
       setLifecycleAlerts(lifecycle);
       setActivity(activityRows);
       setHealth(healthRow);
+      dashboardViewSnapshot = {
+        generation: getLocalCacheGeneration(),
+        panel: fresh,
+        overdue: nextOverdue,
+        collectable: collectableRows,
+        monthRows: nextMonthRows,
+        maintenanceAlerts: nextMaintenance,
+        lifecycleAlerts: lifecycle,
+        activity: activityRows,
+        health: healthRow,
+      };
       return collectableRows;
     } catch (err) {
       setErrorText(err instanceof ApiClientError ? err.message : tr.dashboard.loadError);
@@ -272,6 +327,18 @@ export function DashboardScreen(props: {
   useEffect(() => {
     void reload();
   }, [props.refreshKey]);
+
+  useEffect(() => {
+    return subscribeLocalData(() => {
+      void reload();
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!infoText) return undefined;
+    const timer = setTimeout(() => setInfoText(null), 3500);
+    return () => clearTimeout(timer);
+  }, [infoText]);
 
   function latestCollectItem(item: OverdueItem): OverdueItem {
     return (
@@ -284,27 +351,62 @@ export function DashboardScreen(props: {
   function openSingleCollect(item: OverdueItem): void {
     const latest = latestCollectItem(item);
     setCollectError(null);
+    setCollectOpen(false);
     setSingleAmount(majorFromMinor(remainingMinor(latest.period)));
     setSingleCollect(latest);
+  }
+
+  function collectItemFromMonthRow(row: MonthRentRow): OverdueItem | null {
+    const periodId = row.status.periodId;
+    if (!periodId || !row.status.dueDate) return null;
+    const existing =
+      collectable.find((item) => item.period.id === periodId) ??
+      overdue.find((item) => item.period.id === periodId);
+    if (existing) return existing;
+    return {
+      period: {
+        id: periodId,
+        contractId: '',
+        dueDate: row.status.dueDate,
+        amountMinor: row.status.amountMinor,
+        currency: 'TRY',
+        paymentStatus: paymentStatusOf(row.status.paymentStatus),
+        paidAmountMinor: row.status.paidAmountMinor,
+        version: row.status.version,
+      },
+      tenantName: row.property.tenantName ?? 'Kiracı',
+      tenantPhone: row.tenantPhone,
+      propertyId: row.property.id,
+      propertyName: row.property.name,
+      unitLabel: '',
+    };
   }
 
   async function saveCollection(item: OverdueItem, amountText: string): Promise<boolean> {
     const parsed = parseMajorAmountToMinor(amountText);
     if (parsed === null || parsed <= 0) {
       setCollectError(tr.dashboard.collectInvalidAmount);
-      setCollectingLock(null);
+      showBanner(tr.dashboard.collectInvalidAmount, 'error');
       return false;
     }
-    if (collectingPeriodIdRef.current) return false;
+    if (payingPeriodIdRef.current) return false;
     const latest = latestCollectItem(item);
+    const remaining = remainingMinor(latest.period);
+    if (parsed > remaining) {
+      setCollectError(tr.dashboard.collectInvalidAmount);
+      showBanner(tr.dashboard.collectInvalidAmount, 'error');
+      return false;
+    }
     let saved = false;
-    setCollectingLock(latest.period.id);
+    setPayingLock(latest.period.id);
     setCollectError(null);
     try {
       await markRentPeriodPaid(latest.period.id, latest.period.version, parsed);
       saved = true;
     } catch (err) {
-      setCollectError(err instanceof ApiClientError ? err.message : tr.dashboard.loadError);
+      const message = err instanceof ApiClientError ? err.message : tr.dashboard.loadError;
+      setCollectError(message);
+      showBanner(message, 'error');
       const rows = await reload();
       const fresh = rows.find((row) => row.period.id === item.period.id);
       if (fresh) {
@@ -312,50 +414,59 @@ export function DashboardScreen(props: {
         setSingleAmount(majorFromMinor(remainingMinor(fresh.period)));
       }
     } finally {
-      setCollectingLock(null);
+      setPayingLock(null);
     }
     if (saved) {
       await reload();
+      showBanner(tr.dashboard.collectSaved, 'success');
       return true;
     }
     return false;
   }
 
   function requestCollect(item: OverdueItem, event?: GestureResponderEvent): void {
-    if (event) stopPress(event);
-    if (collectingPeriodIdRef.current) return;
-    confirmAction(tr.dashboard.collectPayment, tr.dashboard.collectConfirm, () => {
-      void saveCollection(item, amountByPeriod[item.period.id] ?? '').finally(() => {
-        setCollectingLock(null);
-      });
-    });
+    stopPress(event);
+    if (payingPeriodIdRef.current) return;
+    setPendingListCollect(item);
   }
 
   function confirmSingleCollect(event?: GestureResponderEvent): void {
-    if (event) stopPress(event);
-    if (!singleCollect || collectingPeriodIdRef.current) return;
-    confirmAction(tr.dashboard.collectPayment, tr.dashboard.collectConfirm, () => {
-      void saveCollection(singleCollect, singleAmount)
-        .then((saved) => {
-          if (saved) setSingleCollect(null);
-        })
-        .finally(() => {
-          setCollectingLock(null);
-        });
-    });
+    stopPress(event);
+    if (!singleCollect || payingPeriodIdRef.current) return;
+    void saveCollection(singleCollect, singleAmount)
+      .then((saved) => {
+        if (saved) setSingleCollect(null);
+      })
+      .finally(() => {
+        setPayingLock(null);
+      });
   }
 
   function requestRevert(item: OverdueItem): void {
-    if (collecting || busyAction) return;
-    confirmAction(tr.dashboard.revertPending, tr.dashboard.revertConfirm, () => {
-      setBusyAction(true);
-      void revertRentPeriodPayment(item.period.id, item.period.version)
-        .then(() => reload())
-        .catch((err: unknown) => {
-          setErrorText(err instanceof ApiClientError ? err.message : tr.dashboard.loadError);
-        })
-        .finally(() => setBusyAction(false));
-    });
+    if (payingPeriodIdRef.current || busyAction) return;
+    setPendingRevert(item);
+  }
+
+  function confirmPendingRevert(): void {
+    const item = pendingRevert;
+    if (!item || payingPeriodIdRef.current || busyAction) return;
+    setPendingRevert(null);
+    setPayingLock(item.period.id);
+    setBusyAction(true);
+    void revertRentPeriodPayment(item.period.id, item.period.version)
+      .then(async () => {
+        await reload();
+        showBanner(tr.dashboard.revertSaved, 'success');
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof ApiClientError ? err.message : tr.dashboard.loadError;
+        setErrorText(message);
+        showBanner(message, 'error');
+      })
+      .finally(() => {
+        setPayingLock(null);
+        setBusyAction(false);
+      });
   }
 
   function collectPayment(): void {
@@ -366,14 +477,14 @@ export function DashboardScreen(props: {
         (item) => item.period.paymentStatus !== 'pending' && item.period.paymentStatus !== 'partial',
       )
     ) {
-      setInfoText(tr.dashboard.collectEmpty);
+      showBanner(tr.dashboard.collectEmpty, 'info');
       return;
     }
     setCollectOpen(true);
   }
 
   function confirmLoadSample(): void {
-    if (busyAction || collecting) return;
+    if (busyAction || payingPeriodId !== null) return;
     confirmAction(tr.dashboard.loadSample, tr.dashboard.loadSampleConfirm, () => {
       setBusyAction(true);
       void loadSampleAppData()
@@ -427,7 +538,35 @@ export function DashboardScreen(props: {
         <Text style={[typography.caption, { color: colors.statusDangerFg }]}>{errorText}</Text>
       ) : null}
       {infoText ? (
-        <Text style={[typography.caption, { color: colors.textSecondary }]}>{infoText}</Text>
+        <View
+          style={[
+            styles.banner,
+            {
+              backgroundColor:
+                bannerTone === 'success'
+                  ? colors.statusSuccessBg
+                  : bannerTone === 'error'
+                    ? colors.statusDangerBg
+                    : colors.accentSoft,
+            },
+          ]}
+        >
+          <Text
+            style={[
+              typography.caption,
+              {
+                color:
+                  bannerTone === 'success'
+                    ? colors.statusSuccessFg
+                    : bannerTone === 'error'
+                      ? colors.statusDangerFg
+                      : colors.accentOnSoft,
+              },
+            ]}
+          >
+            {infoText}
+          </Text>
+        </View>
       ) : null}
 
       {panel && isEmptyPortfolio ? (
@@ -588,7 +727,7 @@ export function DashboardScreen(props: {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={tr.dashboard.collectPayment}
-                  disabled={collectingPeriodId === item.period.id}
+                  disabled={payingPeriodId === item.period.id}
                   onPress={(event) => {
                     stopPress(event);
                     openSingleCollect(item);
@@ -597,7 +736,7 @@ export function DashboardScreen(props: {
                     styles.alertBtn,
                     {
                       backgroundColor: colors.accentPrimary,
-                      opacity: collectingPeriodId === item.period.id ? 0.7 : 1,
+                      opacity: payingPeriodId === item.period.id ? 0.7 : 1,
                     },
                   ]}
                 >
@@ -616,7 +755,13 @@ export function DashboardScreen(props: {
                   />
                 </View>
                 {item.period.paymentStatus === 'partial' ? (
-                  <ReceiptButton onPress={() => setReceiptPeriodId(item.period.id)} />
+                  <View style={styles.receiptGap}>
+                    <ReceiptButton
+                      onPress={() => {
+                        setReceiptPeriodId(item.period.id);
+                      }}
+                    />
+                  </View>
                 ) : null}
               </View>
             );
@@ -763,17 +908,44 @@ export function DashboardScreen(props: {
                       </View>
                     </Pressable>
                     {unpaid ? (
-                      <ReminderActions
-                        phone={row.tenantPhone}
-                        tenantName={row.property.tenantName ?? 'Kiracı'}
-                        propertyName={row.property.name}
-                        monthLabel={reminderMonthLabel(row.status.dueDate)}
-                        amountMinor={remainingStatusMinor(row.status) || row.status.amountMinor}
-                        dueDate={row.status.dueDate ?? today}
-                      />
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={tr.dashboard.collectPayment}
+                        disabled={payingPeriodId === row.status.periodId}
+                        onPress={(event) => {
+                          stopPress(event);
+                          const item = collectItemFromMonthRow(row);
+                          if (item) openSingleCollect(item);
+                        }}
+                        style={[
+                          styles.alertBtn,
+                          {
+                            backgroundColor: colors.accentPrimary,
+                            opacity: payingPeriodId === row.status.periodId ? 0.7 : 1,
+                          },
+                        ]}
+                      >
+                        <Text style={[typography.label, { color: colors.accentOnPrimary }]}>
+                          {tr.dashboard.collectPayment}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    {unpaid ? (
+                      <View style={styles.reminderGap}>
+                        <ReminderActions
+                          phone={row.tenantPhone}
+                          tenantName={row.property.tenantName ?? 'Kiracı'}
+                          propertyName={row.property.name}
+                          monthLabel={reminderMonthLabel(row.status.dueDate)}
+                          amountMinor={remainingStatusMinor(row.status) || row.status.amountMinor}
+                          dueDate={row.status.dueDate ?? today}
+                        />
+                      </View>
                     ) : null}
                     {paidLike && row.status.periodId ? (
-                      <ReceiptButton onPress={() => setReceiptPeriodId(row.status.periodId)} />
+                      <View style={styles.receiptGap}>
+                        <ReceiptButton onPress={() => setReceiptPeriodId(row.status.periodId)} />
+                      </View>
                     ) : null}
                   </View>
                 );
@@ -863,7 +1035,7 @@ export function DashboardScreen(props: {
             </Pressable>
           </View>
         </>
-      ) : !errorText ? (
+      ) : !errorText && !isLocalMemoryReady() ? (
         <EmptyState message={tr.local.loadingData} />
       ) : null}
 
@@ -876,7 +1048,11 @@ export function DashboardScreen(props: {
       <FormSheet
         visible={Boolean(singleCollect)}
         title={tr.dashboard.collectSingleTitle}
-        onClose={() => setSingleCollect(null)}
+        compact
+        onClose={() => {
+          if (payingPeriodId) return;
+          setSingleCollect(null);
+        }}
       >
         {singleCollect ? (
           <View style={[styles.collectCard, { backgroundColor: colors.bgSubtle }]}>
@@ -918,13 +1094,13 @@ export function DashboardScreen(props: {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={tr.dashboard.collectConfirmAction}
-              disabled={collectingPeriodId === singleCollect.period.id}
+              disabled={payingPeriodId === singleCollect.period.id}
               onPress={(event) => confirmSingleCollect(event)}
               style={[
                 styles.alertBtn,
                 {
                   backgroundColor: colors.accentPrimary,
-                  opacity: collectingPeriodId === singleCollect.period.id ? 0.7 : 1,
+                  opacity: payingPeriodId === singleCollect.period.id ? 0.7 : 1,
                 },
               ]}
             >
@@ -1005,13 +1181,13 @@ export function DashboardScreen(props: {
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={tr.dashboard.collectPayment}
-                        disabled={collectingPeriodId === item.period.id}
+                        disabled={payingPeriodId === item.period.id}
                         onPress={(event) => requestCollect(item, event)}
                         style={[
                           styles.alertBtn,
                           {
                             backgroundColor: colors.accentPrimary,
-                            opacity: collectingPeriodId === item.period.id ? 0.7 : 1,
+                            opacity: payingPeriodId === item.period.id ? 0.7 : 1,
                           },
                         ]}
                       >
@@ -1038,7 +1214,7 @@ export function DashboardScreen(props: {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={tr.dashboard.revertPending}
-                      disabled={busyAction || collecting}
+                      disabled={busyAction || payingPeriodId === item.period.id}
                       onPress={(event) => {
                         stopPress(event);
                         requestRevert(item);
@@ -1047,7 +1223,7 @@ export function DashboardScreen(props: {
                         styles.alertBtn,
                         {
                           backgroundColor: colors.statusWarningBg,
-                          opacity: busyAction || collecting ? 0.7 : 1,
+                          opacity: busyAction || payingPeriodId === item.period.id ? 0.7 : 1,
                         },
                       ]}
                     >
@@ -1062,6 +1238,43 @@ export function DashboardScreen(props: {
           })
         )}
       </FormSheet>
+      <ConfirmSheet
+        visible={Boolean(pendingListCollect)}
+        title={tr.dashboard.collectPayment}
+        message={tr.dashboard.collectConfirm}
+        confirmLabel={tr.dashboard.collectConfirmAction}
+        busy={Boolean(pendingListCollect && payingPeriodId === pendingListCollect.period.id)}
+        onClose={() => {
+          if (payingPeriodId) return;
+          setPendingListCollect(null);
+        }}
+        onConfirm={() => {
+          const item = pendingListCollect;
+          if (!item) return;
+          void saveCollection(item, amountByPeriod[item.period.id] ?? '')
+            .then((saved) => {
+              if (saved) {
+                setPendingListCollect(null);
+                setCollectOpen(false);
+              }
+            })
+            .finally(() => {
+              setPayingLock(null);
+            });
+        }}
+      />
+      <ConfirmSheet
+        visible={Boolean(pendingRevert)}
+        title={tr.dashboard.revertPending}
+        message={tr.dashboard.revertConfirm}
+        confirmLabel={tr.dashboard.revertPending}
+        busy={busyAction}
+        onClose={() => {
+          if (busyAction) return;
+          setPendingRevert(null);
+        }}
+        onConfirm={confirmPendingRevert}
+      />
       <PaymentReceiptModal periodId={receiptPeriodId} onClose={() => setReceiptPeriodId(null)} />
     </ScrollView>
   );
@@ -1271,7 +1484,15 @@ const styles = StyleSheet.create({
     marginTop: space[1],
   },
   reminderGap: {
+    marginTop: space[4],
+  },
+  receiptGap: {
     marginTop: space[3],
+  },
+  banner: {
+    borderRadius: radius.md,
+    paddingHorizontal: space[3],
+    paddingVertical: space[2],
   },
   amountInput: {
     minHeight: 44,

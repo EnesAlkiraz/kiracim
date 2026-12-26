@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatMoneyTr } from '@kiracim/shared';
 import type { CurrencyCode } from '@kiracim/shared';
+import { ConfirmSheet } from '../components/ConfirmSheet';
 import { PaymentReceiptModal } from '../components/PaymentReceiptModal';
 import { ReceiptButton } from '../components/ReceiptButton';
 import { RentCalendar } from '../components/RentCalendar';
@@ -51,6 +52,7 @@ export function ContractDetailScreen(props: {
   const [errorText, setErrorText] = useState<string | null>(null);
   const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingPaid, setPendingPaid] = useState<RentPeriodSummary | null>(null);
 
   async function reload(): Promise<void> {
     setErrorText(null);
@@ -97,15 +99,20 @@ export function ContractDetailScreen(props: {
 
   function requestMarkPaid(period: RentPeriodSummary): void {
     if (busy) return;
-    confirmAction(tr.dashboard.collectPayment, tr.portfolio.collectConfirm, () => {
-      setBusy(true);
-      void markRentPeriodPaid(period.id, period.version)
-        .then(() => reload())
-        .catch((err: unknown) => {
-          setErrorText(err instanceof ApiClientError ? err.message : tr.contractDetail.loadError);
-        })
-        .finally(() => setBusy(false));
-    });
+    setPendingPaid(period);
+  }
+
+  function confirmMarkPaid(): void {
+    const period = pendingPaid;
+    if (!period || busy) return;
+    setPendingPaid(null);
+    setBusy(true);
+    void markRentPeriodPaid(period.id, period.version)
+      .then(() => reload())
+      .catch((err: unknown) => {
+        setErrorText(err instanceof ApiClientError ? err.message : tr.contractDetail.loadError);
+      })
+      .finally(() => setBusy(false));
   }
 
   return (
@@ -260,6 +267,18 @@ export function ContractDetailScreen(props: {
           </Pressable>
         </>
       ) : null}
+      <ConfirmSheet
+        visible={Boolean(pendingPaid)}
+        title={tr.dashboard.collectPayment}
+        message={tr.portfolio.collectConfirm}
+        confirmLabel={tr.dashboard.collectConfirmAction}
+        busy={busy}
+        onClose={() => {
+          if (busy) return;
+          setPendingPaid(null);
+        }}
+        onConfirm={confirmMarkPaid}
+      />
       <PaymentReceiptModal periodId={receiptPeriodId} onClose={() => setReceiptPeriodId(null)} />
     </ScrollView>
   );

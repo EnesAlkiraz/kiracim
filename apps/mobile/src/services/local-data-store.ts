@@ -115,8 +115,14 @@ export interface PropertyRentStatus {
 
 type DataListener = () => void;
 
-let dbCache: LocalDatabase | null = null;
-let initPromise: Promise<LocalDatabase> | null = null;
+const PULL_COOLDOWN_MS = 45_000;
+
+let memoryCache: LocalDatabase | null = null;
+let inFlightPromise: Promise<LocalDatabase> | null = null;
+let cacheGeneration = 0;
+let lastCloudPullAt = 0;
+let cloudPullPromise: Promise<void> | null = null;
+let cloudPushTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<DataListener>();
 let cloudBridge: CloudDataBridge | null = null;
 
@@ -124,10 +130,29 @@ export function isCloudDataActive(): boolean {
   return cloudBridge !== null;
 }
 
+export function isLocalMemoryReady(): boolean {
+  return memoryCache !== null;
+}
+
+export function getLocalCacheGeneration(): number {
+  return cacheGeneration;
+}
+
+function bumpCacheGeneration(): void {
+  cacheGeneration += 1;
+}
+
 export function setCloudDataBridge(bridge: CloudDataBridge | null): void {
   cloudBridge = bridge;
-  dbCache = null;
-  initPromise = null;
+  memoryCache = null;
+  inFlightPromise = null;
+  lastCloudPullAt = 0;
+  cloudPullPromise = null;
+  if (cloudPushTimer) {
+    clearTimeout(cloudPushTimer);
+    cloudPushTimer = null;
+  }
+  bumpCacheGeneration();
 }
 
 function storageKey(): string {
@@ -1538,8 +1563,36 @@ function migrateDb(db: LocalDatabase): LocalDatabase {
   return db;
 }
 
+async function persistLocalOnly(db: LocalDatabase): Promise<void> {
+  memoryCache = db;
+  inFlightPromise = Promise.resolve(db);
+  await setAppStorageItem(storageKey(), JSON.stringify(db));
+}
+
+function scheduleCloudPush(db: LocalDatabase): void {
+  if (!cloudBridge) return;
+  if (cloudPushTimer) clearTimeout(cloudPushTimer);
+  const bridge = cloudBridge;
+  const generation = cacheGeneration;
+  cloudPushTimer = setTimeout(() => {
+    cloudPushTimer = null;
+    if (generation !== cacheGeneration || cloudBridge !== bridge) return;
+    void bridge.push(memoryCache ?? db).catch(() => undefined);
+  }, 350);
+}
+
+function rememberAndPersistSoon(db: LocalDatabase): void {
+  memoryCache = db;
+  inFlightPromise = Promise.resolve(db);
+  const payload = JSON.stringify(db);
+  const key = storageKey();
+  void setAppStorageItem(key, payload);
+  scheduleCloudPush(db);
+}
+
 async function persist(db: LocalDatabase, notify = true): Promise<void> {
-  dbCache = db;
+  memoryCache = db;
+  inFlightPromise = Promise.resolve(db);
   await setAppStorageItem(storageKey(), JSON.stringify(db));
   let cloudError: unknown = null;
   if (cloudBridge) {
@@ -1571,108 +1624,127 @@ async function loadLocalSnapshot(key: string): Promise<LocalDatabase | null> {
   return parsed ? migrateDb(parsed) : null;
 }
 
-export async function ensureLocalDatabase(): Promise<LocalDatabase> {
-  if (dbCache) return dbCache;
-  if (initPromise) return initPromise;
-  initPromise = (async () => {
+async function hydrateLocalDatabase(): Promise<LocalDatabase> {
+  if (cloudBridge) {
+    const userCache = await loadLocalSnapshot(storageKey());
+    if (userCache) {
+      memoryCache = userCache;
+      return userCache;
+    }
+    const anonymous = await loadLocalSnapshot(DB_KEY);
+    if (anonymous && databaseHasPortfolio(anonymous)) {
+      memoryCache = anonymous;
+      await persistLocalOnly(anonymous);
+      return anonymous;
+    }
+    const empty = buildEmptyDb();
+    memoryCache = empty;
+    await setAppStorageItem(storageKey(), JSON.stringify(empty));
+    return empty;
+  }
+
+  const local = await loadLocalSnapshot(DB_KEY);
+  if (local) {
+    memoryCache = local;
+    await setAppStorageItem(DB_KEY, JSON.stringify(local));
+    return local;
+  }
+  const empty = buildEmptyDb();
+  memoryCache = empty;
+  await setAppStorageItem(DB_KEY, JSON.stringify(empty));
+  return empty;
+}
+
+function databaseContentEquals(left: LocalDatabase, right: LocalDatabase): boolean {
+  return (
+    portfolioFingerprint(left) === portfolioFingerprint(right) &&
+    JSON.stringify(left.profile) === JSON.stringify(right.profile)
+  );
+}
+
+async function reconcilePulledDatabase(
+  local: LocalDatabase,
+  remote: LocalDatabase | null,
+): Promise<LocalDatabase | null> {
+  if (!cloudBridge) return null;
+  if (remote && databaseHasPortfolio(remote)) {
+    const migratedRemote = migrateDb(remote);
+    if (databaseHasPortfolio(local)) {
+      const merged = mergeLocalAndCloud(local, migratedRemote);
+      if (portfolioFingerprint(merged) !== portfolioFingerprint(migratedRemote)) {
+        void cloudBridge.push(merged).catch(() => undefined);
+      }
+      return merged;
+    }
+    return migratedRemote;
+  }
+  if (remote) {
+    if (databaseHasPortfolio(local)) {
+      void cloudBridge.push(local).catch(() => undefined);
+      return null;
+    }
+    const anonymous = await loadLocalSnapshot(DB_KEY);
+    if (anonymous && databaseHasPortfolio(anonymous)) {
+      rememberAndPersistSoon(anonymous);
+      return anonymous;
+    }
+    return migrateDb(remote);
+  }
+  if (databaseHasPortfolio(local)) {
+    void cloudBridge.push(local).catch(() => undefined);
+  }
+  return null;
+}
+
+function scheduleBackgroundCloudPull(): void {
+  if (!cloudBridge || !memoryCache) return;
+  if (cloudPullPromise) return;
+  const now = Date.now();
+  if (lastCloudPullAt > 0 && now - lastCloudPullAt < PULL_COOLDOWN_MS) return;
+  const bridge = cloudBridge;
+  const generation = cacheGeneration;
+  lastCloudPullAt = now;
+  cloudPullPromise = (async () => {
     try {
-      if (cloudBridge) {
-        const userCache = await loadLocalSnapshot(storageKey());
-        try {
-          const remote = await cloudBridge.pull();
-          if (remote && databaseHasPortfolio(remote)) {
-            const migratedRemote = migrateDb(remote);
-            if (userCache && databaseHasPortfolio(userCache)) {
-              const merged = mergeLocalAndCloud(userCache, migratedRemote);
-              dbCache = merged;
-              await setAppStorageItem(storageKey(), JSON.stringify(merged));
-              if (portfolioFingerprint(merged) !== portfolioFingerprint(migratedRemote)) {
-                try {
-                  await cloudBridge.push(merged);
-                } catch {
-                  /* Yerel birleşik kayıt korunur; bulut sonra yazılır. */
-                }
-              }
-              return merged;
-            }
-            dbCache = migratedRemote;
-            await setAppStorageItem(storageKey(), JSON.stringify(migratedRemote));
-            return migratedRemote;
-          }
-          if (remote) {
-            if (userCache && databaseHasPortfolio(userCache)) {
-              dbCache = userCache;
-              try {
-                await cloudBridge.push(userCache);
-              } catch {
-                /* Çevrimdışı önbellek kullanılmaya devam eder. */
-              }
-              return userCache;
-            }
-            const anonymous = await loadLocalSnapshot(DB_KEY);
-            if (anonymous && databaseHasPortfolio(anonymous)) {
-              dbCache = anonymous;
-              await persist(anonymous, false);
-              return anonymous;
-            }
-            const emptyRemote = migrateDb(remote);
-            dbCache = emptyRemote;
-            await setAppStorageItem(storageKey(), JSON.stringify(emptyRemote));
-            return emptyRemote;
-          }
-        } catch {
-          const cached = userCache ?? (await loadLocalSnapshot(storageKey()));
-          if (cached) {
-            dbCache = cached;
-            return cached;
-          }
-        }
+      const remote = await bridge.pull();
+      if (generation !== cacheGeneration || cloudBridge !== bridge || !memoryCache) return;
+      const next = await reconcilePulledDatabase(memoryCache, remote);
+      if (!next || generation !== cacheGeneration || cloudBridge !== bridge) return;
+      if (memoryCache && databaseContentEquals(memoryCache, next)) return;
+      memoryCache = next;
+      inFlightPromise = Promise.resolve(next);
+      await setAppStorageItem(storageKey(), JSON.stringify(next));
+      notifyListeners();
+    } catch {
+      /* Bellekteki yerel kayıt kullanılmaya devam eder. */
+    } finally {
+      cloudPullPromise = null;
+    }
+  })();
+}
 
-        if (userCache) {
-          dbCache = userCache;
-          if (databaseHasPortfolio(userCache)) {
-            try {
-              await cloudBridge.push(userCache);
-            } catch {
-              /* Çevrimdışı önbellek kullanılmaya devam eder. */
-            }
-          }
-          return userCache;
-        }
-
-        const anonymous = await loadLocalSnapshot(DB_KEY);
-        if (anonymous && databaseHasPortfolio(anonymous)) {
-          dbCache = anonymous;
-          await persist(anonymous, false);
-          return anonymous;
-        }
-
-        const empty = buildEmptyDb();
-        dbCache = empty;
-        await setAppStorageItem(storageKey(), JSON.stringify(empty));
-        return empty;
-      }
-
-      const local = await loadLocalSnapshot(DB_KEY);
-      if (local) {
-        dbCache = local;
-        await setAppStorageItem(DB_KEY, JSON.stringify(local));
-        return local;
-      }
-      const empty = buildEmptyDb();
-      dbCache = empty;
-      await setAppStorageItem(DB_KEY, JSON.stringify(empty));
-      return empty;
+export async function ensureLocalDatabase(): Promise<LocalDatabase> {
+  if (memoryCache) {
+    scheduleBackgroundCloudPull();
+    return memoryCache;
+  }
+  if (inFlightPromise) return inFlightPromise;
+  const generation = cacheGeneration;
+  inFlightPromise = (async () => {
+    try {
+      const db = await hydrateLocalDatabase();
+      if (generation === cacheGeneration) scheduleBackgroundCloudPull();
+      return memoryCache ?? db;
     } catch (err) {
-      initPromise = null;
+      if (generation === cacheGeneration) inFlightPromise = null;
       throw err;
     }
   })();
-  return initPromise;
+  return inFlightPromise;
 }
 
 async function readStoredProfile(): Promise<AccountProfile | null> {
-  if (dbCache?.profile) return dbCache.profile;
+  if (memoryCache?.profile) return memoryCache.profile;
   const raw = await getAppStorageItem(storageKey());
   if (!raw) return null;
   const parsed = parseDb(raw);
@@ -1683,8 +1755,11 @@ export async function resetLocalDatabase(): Promise<void> {
   const profile = await readStoredProfile();
   const empty = buildEmptyDb();
   if (profile) empty.profile = profile;
-  dbCache = empty;
-  initPromise = Promise.resolve(empty);
+  memoryCache = empty;
+  inFlightPromise = Promise.resolve(empty);
+  lastCloudPullAt = 0;
+  cloudPullPromise = null;
+  bumpCacheGeneration();
   await persist(empty);
 }
 
@@ -1699,8 +1774,11 @@ export async function loadLocalSampleData(): Promise<void> {
   }
   const seeded = buildSeedDb();
   seeded.profile = current.profile;
-  dbCache = seeded;
-  initPromise = Promise.resolve(seeded);
+  memoryCache = seeded;
+  inFlightPromise = Promise.resolve(seeded);
+  lastCloudPullAt = 0;
+  cloudPullPromise = null;
+  bumpCacheGeneration();
   await persist(seeded);
 }
 
@@ -2278,7 +2356,7 @@ export async function getLocalPropertyRentStatus(propertyId: string): Promise<Pr
     };
   }
   const period = ensureCurrentPeriod(db, contract);
-  await persist(db, false);
+  rememberAndPersistSoon(db);
   const paymentStatus =
     period.paymentStatus === 'paid' || period.paymentStatus === 'partial'
       ? period.paymentStatus
@@ -2583,7 +2661,7 @@ export async function getLocalContract(contractId: string): Promise<LeaseContrac
 export async function listLocalRentPeriods(contractId: string): Promise<RentPeriodSummary[]> {
   const db = await ensureLocalDatabase();
   syncDerivedFields(db);
-  await persist(db, false);
+  rememberAndPersistSoon(db);
   return db.rentPeriods
     .filter((period) => period.contractId === contractId && period.paymentStatus !== 'cancelled')
     .sort((a, b) => b.dueDate.localeCompare(a.dueDate));
@@ -2823,16 +2901,16 @@ export async function getLocalPanelSummary(): Promise<PanelSummary> {
   } catch {
     try {
       const fallback =
-        dbCache ??
+        memoryCache ??
         (await loadLocalSnapshot(storageKey())) ??
         (await loadLocalSnapshot(DB_KEY)) ??
         buildEmptyDb();
-      dbCache = fallback;
+      memoryCache = fallback;
       syncDerivedFields(fallback);
       return computePanel(fallback);
     } catch {
       const empty = buildEmptyDb();
-      dbCache = empty;
+      memoryCache = empty;
       return computePanel(empty);
     }
   }
@@ -2850,7 +2928,7 @@ export async function getLocalContractRentCalendar(contractId: string): Promise<
   if (!contract) throw new Error('Sözleşme bulunamadı.');
   syncDerivedFields(db);
   const calendar = buildContractCalendar(db, contract);
-  await persist(db, false);
+  rememberAndPersistSoon(db);
   return calendar;
 }
 
@@ -2862,7 +2940,7 @@ export async function getLocalPropertyRentCalendar(
   if (!contract) return null;
   syncDerivedFields(db);
   const calendar = buildContractCalendar(db, contract);
-  await persist(db, false);
+  rememberAndPersistSoon(db);
   return calendar;
 }
 

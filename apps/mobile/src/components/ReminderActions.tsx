@@ -54,7 +54,7 @@ export function ReminderActions(props: {
           accessibilityRole="button"
           accessibilityLabel={tr.portfolio.call}
           onPress={(event) => {
-            event.stopPropagation();
+            event?.stopPropagation?.();
             void open(telHref(phone));
           }}
           style={[styles.btn, { backgroundColor: colors.accentSoft }]}
@@ -66,7 +66,7 @@ export function ReminderActions(props: {
           accessibilityRole="button"
           accessibilityLabel={tr.portfolio.sms}
           onPress={(event) => {
-            event.stopPropagation();
+            event?.stopPropagation?.();
             void open(smsHref(phone, message));
           }}
           style={[styles.btn, { backgroundColor: colors.accentSoft }]}
@@ -78,7 +78,7 @@ export function ReminderActions(props: {
           accessibilityRole="button"
           accessibilityLabel={tr.portfolio.whatsapp}
           onPress={(event) => {
-            event.stopPropagation();
+            event?.stopPropagation?.();
             void open(whatsappHref(phone, message));
           }}
           style={[styles.btn, { backgroundColor: colors.statusSuccessBg }]}

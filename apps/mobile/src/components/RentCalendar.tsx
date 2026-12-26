@@ -2,6 +2,7 @@ import type React from 'react';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatMoneyTr, parseMajorAmountToMinor } from '@kiracim/shared';
+import { ConfirmSheet } from './ConfirmSheet';
 import { PaymentReceiptModal } from './PaymentReceiptModal';
 import { ReceiptButton } from './ReceiptButton';
 import { tr } from '../locales/tr';
@@ -16,7 +17,6 @@ import {
 } from '../services/api-client';
 import { useColors } from '../theme/useColors';
 import { radius, space, touchTarget, typography } from '../theme/tokens';
-import { confirmAction } from '../utils/confirm-action';
 import { formatDateTr } from '../utils/format-date';
 
 function statusLabel(status: RentCalendarMonth['displayStatus']): string {
@@ -59,6 +59,7 @@ export function RentCalendar(props: {
   const [errorText, setErrorText] = useState<string | null>(null);
   const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingStatus, setPendingStatus] = useState<'paid' | 'pending' | null>(null);
 
   async function load(): Promise<void> {
     setErrorText(null);
@@ -97,6 +98,29 @@ export function RentCalendar(props: {
 
   function applyStatus(status: 'paid' | 'partial' | 'pending'): void {
     if (!calendar || !selected || selected.displayStatus === 'none' || busy) return;
+    if (status === 'partial') {
+      const parsed = parseMajorAmountToMinor(partialAmount);
+      if (parsed === null || parsed <= 0 || parsed >= selected.amountMinor) {
+        setErrorText(tr.portfolio.partialInvalidAmount);
+        return;
+      }
+    }
+    if (status === 'paid' || status === 'pending') {
+      setPendingStatus(status);
+      return;
+    }
+    applyStatusNow(status);
+  }
+
+  function confirmPendingStatus(): void {
+    const status = pendingStatus;
+    setPendingStatus(null);
+    if (!status) return;
+    applyStatusNow(status);
+  }
+
+  function applyStatusNow(status: 'paid' | 'partial' | 'pending'): void {
+    if (!calendar || !selected || selected.displayStatus === 'none' || busy) return;
     let amount: number | undefined;
     if (status === 'partial') {
       const parsed = parseMajorAmountToMinor(partialAmount);
@@ -106,33 +130,22 @@ export function RentCalendar(props: {
       }
       amount = parsed;
     }
-    const run = (): void => {
-      setBusy(true);
-      void setContractRentMonthStatus(
-        calendar.contractId,
-        selected.year,
-        selected.month,
-        status,
-        amount,
+    setBusy(true);
+    void setContractRentMonthStatus(
+      calendar.contractId,
+      selected.year,
+      selected.month,
+      status,
+      amount,
+    )
+      .then((next) => {
+        setCalendar(next);
+        props.onChanged?.();
+      })
+      .catch((err: unknown) =>
+        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
       )
-        .then((next) => {
-          setCalendar(next);
-          props.onChanged?.();
-        })
-        .catch((err: unknown) =>
-          setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-        )
-        .finally(() => setBusy(false));
-    };
-    if (status === 'paid') {
-      confirmAction(tr.dashboard.collectPayment, tr.portfolio.collectConfirm, run);
-      return;
-    }
-    if (status === 'pending') {
-      confirmAction(tr.portfolio.revertPending, tr.portfolio.revertConfirm, run);
-      return;
-    }
-    run();
+      .finally(() => setBusy(false));
   }
 
   return (
@@ -270,6 +283,30 @@ export function RentCalendar(props: {
           </View>
         </View>
       ) : null}
+      <ConfirmSheet
+        visible={pendingStatus === 'paid'}
+        title={tr.dashboard.collectPayment}
+        message={tr.portfolio.collectConfirm}
+        confirmLabel={tr.dashboard.collectConfirmAction}
+        busy={busy}
+        onClose={() => {
+          if (busy) return;
+          setPendingStatus(null);
+        }}
+        onConfirm={confirmPendingStatus}
+      />
+      <ConfirmSheet
+        visible={pendingStatus === 'pending'}
+        title={tr.portfolio.revertPending}
+        message={tr.portfolio.revertConfirm}
+        confirmLabel={tr.portfolio.revertPending}
+        busy={busy}
+        onClose={() => {
+          if (busy) return;
+          setPendingStatus(null);
+        }}
+        onConfirm={confirmPendingStatus}
+      />
       <PaymentReceiptModal periodId={receiptPeriodId} onClose={() => setReceiptPeriodId(null)} />
     </View>
   );

@@ -21,6 +21,7 @@ export function FormSheet(props: {
   title: string;
   onClose: () => void;
   children: React.ReactNode;
+  compact?: boolean;
 }): React.JSX.Element {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -41,12 +42,12 @@ export function FormSheet(props: {
         <View
           style={[
             styles.sheet,
+            props.compact ? styles.sheetCompact : styles.sheetTall,
             shadow.card,
             {
               backgroundColor: colors.bgSurface,
               borderColor: colors.borderDefault,
               paddingBottom: Math.max(insets.bottom, space[4]),
-              height: '82%',
             },
           ]}
         >
@@ -71,7 +72,10 @@ export function FormSheet(props: {
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             contentContainerStyle={styles.body}
-            style={[styles.scroll, Platform.OS === 'web' ? webScrollStyle : null]}
+            style={[
+              props.compact ? styles.scrollCompact : styles.scroll,
+              Platform.OS === 'web' ? webScrollStyle : null,
+            ]}
             nestedScrollEnabled
           >
             {props.children}
@@ -93,17 +97,25 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   sheet: {
-    height: '82%',
-    maxHeight: '82%',
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
     borderTopWidth: 1,
     paddingHorizontal: space[4],
     overflow: 'hidden',
   },
+  sheetTall: {
+    height: '82%',
+    maxHeight: '82%',
+  },
+  sheetCompact: {
+    maxHeight: '78%',
+  },
   scroll: {
     flex: 1,
     minHeight: 0,
+  },
+  scrollCompact: {
+    maxHeight: 420,
   },
   handleWrap: {
     alignItems: 'center',

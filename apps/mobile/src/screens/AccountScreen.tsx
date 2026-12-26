@@ -16,12 +16,25 @@ import {
   type LocalDataHealth,
 } from '../services/api-client';
 import { getActiveCloudUser } from '../services/cloud-session';
-import { isCloudDataActive } from '../services/local-data-store';
+import { getLocalCacheGeneration, isCloudDataActive } from '../services/local-data-store';
 import { useColors } from '../theme/useColors';
 import { confirmAction } from '../utils/confirm-action';
 import { downloadTextFile } from '../utils/download-text';
 import { formatHealthLine } from '../utils/health-copy';
 import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
+
+interface AccountHealthSnapshot {
+  generation: number;
+  health: LocalDataHealth | null;
+}
+
+let accountHealthSnapshot: AccountHealthSnapshot | null = null;
+
+function readAccountHealthSnapshot(): LocalDataHealth | null {
+  if (!accountHealthSnapshot) return null;
+  if (accountHealthSnapshot.generation !== getLocalCacheGeneration()) return null;
+  return accountHealthSnapshot.health;
+}
 
 export function AccountScreen(props: {
   profile: AccountProfile;
@@ -39,7 +52,7 @@ export function AccountScreen(props: {
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<string | null>(null);
   const [dataFeedback, setDataFeedback] = useState<string | null>(null);
-  const [health, setHealth] = useState<LocalDataHealth | null>(null);
+  const [health, setHealth] = useState<LocalDataHealth | null>(readAccountHealthSnapshot());
   const [healthError, setHealthError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -49,6 +62,10 @@ export function AccountScreen(props: {
         .then((row) => {
           setHealth(row);
           setHealthError(null);
+          accountHealthSnapshot = {
+            generation: getLocalCacheGeneration(),
+            health: row,
+          };
         })
         .catch((err: unknown) => {
           setHealth(null);

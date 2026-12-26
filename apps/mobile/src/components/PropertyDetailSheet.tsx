@@ -3,6 +3,7 @@ import type React from 'react';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { formatMoneyTr, isValidCalendarDate, parseMajorAmountToMinor, todayInTimeZone } from '@kiracim/shared';
+import { ConfirmSheet } from './ConfirmSheet';
 import { FormSheet } from './FormSheet';
 import { PaymentReceiptModal } from './PaymentReceiptModal';
 import { ReceiptButton } from './ReceiptButton';
@@ -108,6 +109,8 @@ export function PropertyDetailSheet(props: {
   const [receiptPeriodId, setReceiptPeriodId] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [payConfirmOpen, setPayConfirmOpen] = useState(false);
+  const [revertConfirmOpen, setRevertConfirmOpen] = useState(false);
 
   async function reload(): Promise<void> {
     if (!props.propertyId) return;
@@ -275,26 +278,40 @@ export function PropertyDetailSheet(props: {
       setErrorText(tr.portfolio.collectInvalidAmount);
       return;
     }
-    confirmAction(tr.dashboard.collectPayment, tr.portfolio.collectConfirm, () => {
-      void runBusy(async () => {
-        await markRentPeriodPaid(rentStatus.periodId as string, rentStatus.version, parsed);
-        await reload();
-      }).catch((err: unknown) =>
-        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-      );
-    });
+    setPayConfirmOpen(true);
+  }
+
+  function confirmCollect(): void {
+    if (!rentStatus?.periodId || busy) return;
+    const parsed = parseMajorAmountToMinor(collectAmount);
+    if (parsed === null || parsed <= 0) {
+      setErrorText(tr.portfolio.collectInvalidAmount);
+      setPayConfirmOpen(false);
+      return;
+    }
+    setPayConfirmOpen(false);
+    void runBusy(async () => {
+      await markRentPeriodPaid(rentStatus.periodId as string, rentStatus.version, parsed);
+      await reload();
+    }).catch((err: unknown) =>
+      setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+    );
   }
 
   function requestRevert(): void {
     if (!rentStatus?.periodId || busy) return;
-    confirmAction(tr.portfolio.revertPending, tr.portfolio.revertConfirm, () => {
-      void runBusy(async () => {
-        await revertRentPeriodPayment(rentStatus.periodId as string, rentStatus.version);
-        await reload();
-      }).catch((err: unknown) =>
-        setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
-      );
-    });
+    setRevertConfirmOpen(true);
+  }
+
+  function confirmRevert(): void {
+    if (!rentStatus?.periodId || busy) return;
+    setRevertConfirmOpen(false);
+    void runBusy(async () => {
+      await revertRentPeriodPayment(rentStatus.periodId as string, rentStatus.version);
+      await reload();
+    }).catch((err: unknown) =>
+      setErrorText(err instanceof ApiClientError ? err.message : tr.portfolio.loadError),
+    );
   }
 
   function openContract(): void {
@@ -913,6 +930,30 @@ export function PropertyDetailSheet(props: {
         </>
       ) : null}
     </FormSheet>
+    <ConfirmSheet
+      visible={payConfirmOpen}
+      title={tr.dashboard.collectPayment}
+      message={tr.portfolio.collectConfirm}
+      confirmLabel={tr.dashboard.collectConfirmAction}
+      busy={busy}
+      onClose={() => {
+        if (busy) return;
+        setPayConfirmOpen(false);
+      }}
+      onConfirm={confirmCollect}
+    />
+    <ConfirmSheet
+      visible={revertConfirmOpen}
+      title={tr.portfolio.revertPending}
+      message={tr.portfolio.revertConfirm}
+      confirmLabel={tr.portfolio.revertPending}
+      busy={busy}
+      onClose={() => {
+        if (busy) return;
+        setRevertConfirmOpen(false);
+      }}
+      onConfirm={confirmRevert}
+    />
     <PaymentReceiptModal periodId={receiptPeriodId} onClose={() => setReceiptPeriodId(null)} />
     </>
   );

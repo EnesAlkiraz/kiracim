@@ -13,12 +13,26 @@ import {
   type SearchHit,
   type TenantSummary,
 } from '../services/api-client';
+import { getLocalCacheGeneration } from '../services/local-data-store';
 import { clearRecentSearches, loadRecentSearches, rememberSearch } from '../services/recent-searches';
 import { useColors } from '../theme/useColors';
 import { layout, radius, shadow, space, touchTarget, typography } from '../theme/tokens';
 import { formatDateTr, formatMonthYearTr } from '../utils/format-date';
 
 type SearchFilter = 'all' | 'property' | 'tenant' | 'rent';
+
+interface SearchViewSnapshot {
+  generation: number;
+  hits: SearchHit[];
+}
+
+let searchViewSnapshot: SearchViewSnapshot | null = null;
+
+function readSearchViewSnapshot(): SearchViewSnapshot | null {
+  if (!searchViewSnapshot) return null;
+  if (searchViewSnapshot.generation !== getLocalCacheGeneration()) return null;
+  return searchViewSnapshot;
+}
 
 export function SearchScreen(props: {
   onOpenContract?: (contractId: string) => void;
@@ -27,12 +41,13 @@ export function SearchScreen(props: {
   refreshKey?: number;
 }): React.JSX.Element {
   const colors = useColors();
+  const cachedView = readSearchViewSnapshot();
   const [query, setQuery] = useState('');
   const [recent, setRecent] = useState<string[]>([]);
-  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [hits, setHits] = useState<SearchHit[]>(cachedView?.hits ?? []);
   const [filter, setFilter] = useState<SearchFilter>('all');
   const [errorText, setErrorText] = useState<string | null>(null);
-  const [searched, setSearched] = useState(false);
+  const [searched, setSearched] = useState(Boolean(cachedView));
   const [detailTenant, setDetailTenant] = useState<TenantSummary | null>(null);
 
   useEffect(() => {
@@ -46,6 +61,12 @@ export function SearchScreen(props: {
       const items = await globalSearch(q);
       setHits(items);
       setSearched(true);
+      if (q.length === 0) {
+        searchViewSnapshot = {
+          generation: getLocalCacheGeneration(),
+          hits: items,
+        };
+      }
       if (persistRecent && q.length > 0) {
         await rememberSearch(q);
         setRecent(await loadRecentSearches());
