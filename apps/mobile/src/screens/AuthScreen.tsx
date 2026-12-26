@@ -21,7 +21,7 @@ import {
   restoreCloudSession,
   subscribeCloudAuth,
 } from '../services/cloud-session';
-import { ensureLocalDatabase } from '../services/local-data-store';
+import { ensureLocalDatabase, setCloudDataBridge } from '../services/local-data-store';
 import { useColors } from '../theme/useColors';
 import { space, typography } from '../theme/tokens';
 
@@ -50,6 +50,7 @@ export function AuthScreen(): React.JSX.Element {
   const [pendingTenantId, setPendingTenantId] = useState<string | null>(null);
   const [loginVisible, setLoginVisible] = useState(false);
   const [cloudSignedIn, setCloudSignedIn] = useState(false);
+  const [bootError, setBootError] = useState<string | null>(null);
 
   const applyProfile = useCallback((me: AccountProfile) => {
     setProfile(me);
@@ -89,8 +90,30 @@ export function AuthScreen(): React.JSX.Element {
   }
 
   useEffect(() => {
-    const boot = remoteAuth ? loadRemoteShell() : loadLocalShell();
-    void boot.finally(() => setInitializing(false));
+    let cancelled = false;
+    async function boot(): Promise<void> {
+      try {
+        setBootError(null);
+        if (remoteAuth) await loadRemoteShell();
+        else await loadLocalShell();
+      } catch {
+        if (cancelled) return;
+        setBootError(tr.auth.sessionLoadError);
+        setCloudSignedIn(false);
+        setCloudDataBridge(null);
+        try {
+          await loadLocalShell();
+        } catch {
+          if (!cancelled) setBootError(tr.auth.genericError);
+        }
+      } finally {
+        if (!cancelled) setInitializing(false);
+      }
+    }
+    void boot();
+    return () => {
+      cancelled = true;
+    };
   }, [remoteAuth]);
 
   useEffect(() => {
@@ -152,7 +175,14 @@ export function AuthScreen(): React.JSX.Element {
     return (
       <View style={[styles.safe, { backgroundColor: colors.bgCanvas }]}>
         <View style={[styles.loading, { paddingTop: insets.top + space[6] }]}>
-          <Text style={[typography.body, { color: colors.textSecondary }]}>{tr.local.loadingData}</Text>
+          <Text
+            style={[
+              typography.body,
+              { color: bootError ? colors.statusDangerFg : colors.textSecondary },
+            ]}
+          >
+            {bootError ?? tr.local.loadingData}
+          </Text>
         </View>
       </View>
     );
@@ -162,6 +192,17 @@ export function AuthScreen(): React.JSX.Element {
     <View style={[styles.safe, { backgroundColor: colors.bgCanvas }]}>
       <View style={styles.shell}>
         <AppHeader title={SECTION_TITLES[section]} />
+        {bootError ? (
+          <Text
+            style={[
+              typography.caption,
+              styles.bootError,
+              { color: colors.statusDangerFg, backgroundColor: colors.statusDangerBg },
+            ]}
+          >
+            {bootError}
+          </Text>
+        ) : null}
         <View style={styles.body}>
           {section === 'dashboard' ? (
             <DashboardScreen
@@ -284,6 +325,10 @@ const styles = StyleSheet.create({
   },
   body: {
     flex: 1,
+  },
+  bootError: {
+    paddingHorizontal: space[4],
+    paddingVertical: space[2],
   },
   contractOverlay: {
     ...StyleSheet.absoluteFill,

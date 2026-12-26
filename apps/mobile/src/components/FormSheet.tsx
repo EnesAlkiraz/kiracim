@@ -9,6 +9,7 @@ import {
   StyleSheet,
   Text,
   View,
+  type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { tr } from '../locales/tr';
@@ -45,6 +46,7 @@ export function FormSheet(props: {
               backgroundColor: colors.bgSurface,
               borderColor: colors.borderDefault,
               paddingBottom: Math.max(insets.bottom, space[4]),
+              height: '82%',
             },
           ]}
         >
@@ -69,7 +71,8 @@ export function FormSheet(props: {
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             contentContainerStyle={styles.body}
-            style={styles.flex}
+            style={[styles.scroll, Platform.OS === 'web' ? webScrollStyle : null]}
+            nestedScrollEnabled
           >
             {props.children}
           </ScrollView>
@@ -79,17 +82,28 @@ export function FormSheet(props: {
   );
 }
 
+const webScrollStyle = {
+  overflow: 'auto',
+  overflowY: 'auto',
+} as unknown as ViewStyle;
+
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   backdrop: {
     flex: 1,
   },
   sheet: {
+    height: '82%',
     maxHeight: '82%',
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
     borderTopWidth: 1,
     paddingHorizontal: space[4],
+    overflow: 'hidden',
+  },
+  scroll: {
+    flex: 1,
+    minHeight: 0,
   },
   handleWrap: {
     alignItems: 'center',

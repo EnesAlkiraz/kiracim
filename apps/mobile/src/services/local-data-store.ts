@@ -143,6 +143,54 @@ function databaseHasPortfolio(db: LocalDatabase): boolean {
   );
 }
 
+function recordVersion(row: { version?: number }): number {
+  return typeof row.version === 'number' && Number.isFinite(row.version) ? row.version : 0;
+}
+
+function pickMergedRecord<T extends { id: string; version?: number }>(localRow: T, remoteRow: T): T {
+  const localVersion = recordVersion(localRow);
+  const remoteVersion = recordVersion(remoteRow);
+  if (localVersion > remoteVersion) return localRow;
+  if (remoteVersion > localVersion) return remoteRow;
+  return JSON.stringify(localRow) === JSON.stringify(remoteRow) ? remoteRow : localRow;
+}
+
+function mergeRows<T extends { id: string; version?: number }>(localRows: T[], remoteRows: T[]): T[] {
+  const merged = new Map<string, T>();
+  for (const row of remoteRows) merged.set(row.id, row);
+  for (const row of localRows) {
+    const remoteRow = merged.get(row.id);
+    merged.set(row.id, remoteRow ? pickMergedRecord(row, remoteRow) : row);
+  }
+  return [...merged.values()];
+}
+
+function portfolioFingerprint(db: LocalDatabase): string {
+  return JSON.stringify({
+    properties: db.properties,
+    units: db.units,
+    tenants: db.tenants,
+    contracts: db.contracts,
+    rentPeriods: db.rentPeriods,
+    expenses: db.expenses,
+  });
+}
+
+function mergeLocalAndCloud(local: LocalDatabase, remote: LocalDatabase): LocalDatabase {
+  const merged: LocalDatabase = {
+    version: 3,
+    profile:
+      JSON.stringify(local.profile) === JSON.stringify(remote.profile) ? remote.profile : local.profile,
+    properties: mergeRows(local.properties, remote.properties),
+    units: mergeRows(local.units, remote.units),
+    tenants: mergeRows(local.tenants, remote.tenants),
+    contracts: mergeRows(local.contracts, remote.contracts),
+    rentPeriods: mergeRows(local.rentPeriods, remote.rentPeriods),
+    expenses: mergeRows(local.expenses, remote.expenses),
+  };
+  return migrateDb(merged);
+}
+
 function newId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
@@ -427,10 +475,10 @@ function buildSeedHistory(input: {
   const currentIdx = monthIndex(current.year, current.month);
   const start = parseYearMonth(input.startDate);
   const startIdx = start ? monthIndex(start.year, start.month) : currentIdx - 11;
+  const fromIdx = Math.min(startIdx, currentIdx);
   const periods: RentPeriodRecord[] = [];
-  for (let ago = 11; ago >= 0; ago -= 1) {
-    const idx = currentIdx - ago;
-    if (idx < startIdx) continue;
+  for (let idx = fromIdx; idx <= currentIdx; idx += 1) {
+    const ago = currentIdx - idx;
     const { year, month } = fromMonthIndex(idx);
     const key = yearMonthKey(year, month);
     let status: 'paid' | 'partial' | 'pending' = 'paid';
@@ -461,28 +509,586 @@ function seedMonthDate(monthsAgo: number, day: number): string {
   return dueDateForMonth(year, month, day);
 }
 
+function seedRecordId(prefix: '11' | '22' | '33' | '44', n: number): string {
+  return `${prefix}${String(n).padStart(6, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+}
+
+interface SeedLeaseDef {
+  fullName: string;
+  phone: string;
+  email: string;
+  startMonthsAgo: number;
+  endInDays?: number;
+  currentStatus: 'paid' | 'partial' | 'pending';
+  partialMonthsAgo?: number;
+  pendingMonthsAgo?: number[];
+}
+
+interface SeedPropertyDef {
+  n: number;
+  name: string;
+  city: string;
+  district: string;
+  ageYears: number;
+  addressLine: string;
+  kind: PropertyKind;
+  status: PropertyStatus;
+  monthlyRentMinor: number;
+  duesMinor: number;
+  depositMinor: number;
+  paymentDay: number;
+  notes: string;
+  unitNumber: string;
+  maintenanceNotes?: MaintenanceNote[];
+  lease?: SeedLeaseDef;
+}
+
 function buildSeedDb(): LocalDatabase {
-  const p1 = '11111111-1111-4111-8111-111111111111';
-  const p2 = '22222222-2222-4222-8222-222222222222';
-  const p3 = '12121212-1212-4121-8121-121212121212';
-  const p4 = '13131313-1313-4131-8131-131313131313';
-  const p5 = '15151515-1515-4151-8151-151515151515';
-  const p6 = '16161616-1616-4161-8161-161616161616';
-  const u1 = '33333333-3333-4333-8333-333333333333';
-  const u2 = '44444444-4444-4444-8444-444444444444';
-  const u3 = '55555555-5555-4555-8555-555555555555';
-  const u4 = '14141414-1414-4141-8141-141414141414';
-  const u5 = '17171717-1717-4171-8171-171717171717';
-  const u6 = '18181818-1818-4181-8181-181818181818';
-  const t1 = '66666666-6666-4666-8666-666666666666';
-  const t2 = '77777777-7777-4777-8777-777777777777';
-  const t3 = '19191919-1919-4191-8191-191919191919';
-  const c1 = '88888888-8888-4888-8888-888888888888';
-  const c2 = '99999999-9999-4999-8999-999999999999';
-  const c3 = '20202020-2020-4202-8202-202020202020';
-  const { year } = currentYearMonth();
   const today = todayInTimeZone(TZ);
-  const endingSoon = addDaysIso(today, 18);
+  const catalog: SeedPropertyDef[] = [
+    {
+      n: 1,
+      name: 'Caferağa Sahil Daire',
+      city: 'İstanbul',
+      district: 'Kadıköy',
+      ageYears: 12,
+      addressLine: 'Caferağa Mah. Moda Cad. No: 14 D: 3',
+      kind: 'apartment',
+      status: 'rented',
+      monthlyRentMinor: 18_500_00,
+      duesMinor: 1_250_00,
+      depositMinor: 37_000_00,
+      paymentDay: 5,
+      notes: '',
+      unitNumber: 'Daire 3',
+      lease: {
+        fullName: 'Ayşe Demir',
+        phone: '+90 532 214 10 21',
+        email: 'ayse.demir@ornek.local',
+        startMonthsAgo: 14,
+        currentStatus: 'paid',
+        partialMonthsAgo: 3,
+      },
+    },
+    {
+      n: 2,
+      name: 'Etiler Park Daire',
+      city: 'İstanbul',
+      district: 'Beşiktaş',
+      ageYears: 9,
+      addressLine: 'Levent Mah. Nispetiye Cad. No: 18 D: 6',
+      kind: 'apartment',
+      status: 'vacant',
+      monthlyRentMinor: 26_000_00,
+      duesMinor: 1_900_00,
+      depositMinor: 52_000_00,
+      paymentDay: 1,
+      notes: 'Boyası yeni bitti, ilan hazır.',
+      unitNumber: 'Daire 6',
+    },
+    {
+      n: 3,
+      name: 'Kuzguncuk Bahçe Daire',
+      city: 'İstanbul',
+      district: 'Üsküdar',
+      ageYears: 18,
+      addressLine: 'Kuzguncuk Mah. İcadiye Cad. No: 27 D: 2',
+      kind: 'apartment',
+      status: 'rented',
+      monthlyRentMinor: 21_000_00,
+      duesMinor: 980_00,
+      depositMinor: 42_000_00,
+      paymentDay: 3,
+      notes: '',
+      unitNumber: 'Daire 2',
+      lease: {
+        fullName: 'Mehmet Kaya',
+        phone: '+90 533 318 22 40',
+        email: 'mehmet.kaya@ornek.local',
+        startMonthsAgo: 11,
+        currentStatus: 'pending',
+        pendingMonthsAgo: [1],
+      },
+    },
+    {
+      n: 4,
+      name: 'Nişantaşı Köşe Daire',
+      city: 'İstanbul',
+      district: 'Şişli',
+      ageYears: 22,
+      addressLine: 'Teşvikiye Mah. Valikonağı Cad. No: 41 D: 8',
+      kind: 'apartment',
+      status: 'rented',
+      monthlyRentMinor: 32_000_00,
+      duesMinor: 2_400_00,
+      depositMinor: 64_000_00,
+      paymentDay: 8,
+      notes: '',
+      unitNumber: 'Daire 8',
+      lease: {
+        fullName: 'Zeynep Aksoy',
+        phone: '+90 534 427 33 15',
+        email: 'zeynep.aksoy@ornek.local',
+        startMonthsAgo: 16,
+        currentStatus: 'partial',
+        partialMonthsAgo: 5,
+      },
+    },
+    {
+      n: 5,
+      name: 'Bahçelievler 7. Cadde Daire',
+      city: 'Ankara',
+      district: 'Çankaya',
+      ageYears: 7,
+      addressLine: 'Bahçelievler Mah. 7. Cad. No: 52 D: 11',
+      kind: 'apartment',
+      status: 'rented',
+      monthlyRentMinor: 22_000_00,
+      duesMinor: 1_100_00,
+      depositMinor: 44_000_00,
+      paymentDay: 10,
+      notes: '',
+      unitNumber: 'Daire 11',
+      maintenanceNotes: [
+        {
+          id: 'note-seed-1',
+          text: 'Kombi bakımı planlandı',
+          done: false,
+          createdAt: `${seedMonthDate(0, 12)}T09:00:00.000Z`,
+        },
+      ],
+      lease: {
+        fullName: 'Ahmet Çetin',
+        phone: '+90 535 509 44 62',
+        email: 'ahmet.cetin@ornek.local',
+        startMonthsAgo: 18,
+        endInDays: 14,
+        currentStatus: 'pending',
+        pendingMonthsAgo: [2],
+      },
+    },
+    {
+      n: 6,
+      name: 'Batıkent Site Daire',
+      city: 'Ankara',
+      district: 'Yenimahalle',
+      ageYears: 11,
+      addressLine: 'Kentkoop Mah. 1868. Sok. No: 9 D: 4',
+      kind: 'apartment',
+      status: 'vacant',
+      monthlyRentMinor: 14_500_00,
+      duesMinor: 850_00,
+      depositMinor: 29_000_00,
+      paymentDay: 1,
+      notes: 'Boş daire, ilan hazırlanacak.',
+      unitNumber: 'Daire 4',
+    },
+    {
+      n: 7,
+      name: 'Bostanlı Sahil Daire',
+      city: 'İzmir',
+      district: 'Karşıyaka',
+      ageYears: 8,
+      addressLine: 'Bostanlı Mah. Cemal Gürsel Cad. No: 64 D: 5',
+      kind: 'apartment',
+      status: 'rented',
+      monthlyRentMinor: 17_500_00,
+      duesMinor: 920_00,
+      depositMinor: 35_000_00,
+      paymentDay: 6,
+      notes: '',
+      unitNumber: 'Daire 5',
+      lease: {
+        fullName: 'Fatma Şen',
+        phone: '+90 536 611 55 73',
+        email: 'fatma.sen@ornek.local',
+        startMonthsAgo: 9,
+        currentStatus: 'paid',
+        pendingMonthsAgo: [4],
+      },
+    },
+    {
+      n: 8,
+      name: 'Bornova Kampüs Daire',
+      city: 'İzmir',
+      district: 'Bornova',
+      ageYears: 5,
+      addressLine: 'Kazımdirik Mah. 372. Sok. No: 12 D: 9',
+      kind: 'apartment',
+      status: 'rented',
+      monthlyRentMinor: 14_000_00,
+      duesMinor: 700_00,
+      depositMinor: 28_000_00,
+      paymentDay: 2,
+      notes: '',
+      unitNumber: 'Daire 9',
+      lease: {
+        fullName: 'Mustafa Karaca',
+        phone: '+90 537 722 66 18',
+        email: 'mustafa.karaca@ornek.local',
+        startMonthsAgo: 7,
+        currentStatus: 'paid',
+        partialMonthsAgo: 2,
+      },
+    },
+    {
+      n: 9,
+      name: 'Alsancak Kıbrıs Şehitleri Daire',
+      city: 'İzmir',
+      district: 'Konak',
+      ageYears: 28,
+      addressLine: 'Alsancak Mah. Kıbrıs Şehitleri Cad. No: 88 D: 4',
+      kind: 'apartment',
+      status: 'renovation',
+      monthlyRentMinor: 19_500_00,
+      duesMinor: 1_050_00,
+      depositMinor: 39_000_00,
+      paymentDay: 1,
+      notes: 'Banyo ve mutfak yenileniyor.',
+      unitNumber: 'Daire 4',
+      maintenanceNotes: [
+        {
+          id: 'note-seed-2',
+          text: 'Mutfak dolabı değişimi',
+          done: false,
+          createdAt: `${seedMonthDate(1, 4)}T09:00:00.000Z`,
+        },
+      ],
+    },
+    {
+      n: 10,
+      name: 'Görükle Site Daire',
+      city: 'Bursa',
+      district: 'Nilüfer',
+      ageYears: 6,
+      addressLine: 'Dumlupınar Mah. Üniversite Cad. No: 31 D: 7',
+      kind: 'apartment',
+      status: 'rented',
+      monthlyRentMinor: 16_000_00,
+      duesMinor: 780_00,
+      depositMinor: 32_000_00,
+      paymentDay: 4,
+      notes: '',
+      unitNumber: 'Daire 7',
+      lease: {
+        fullName: 'Elif Güneş',
+        phone: '+90 538 833 77 29',
+        email: 'elif.gunes@ornek.local',
+        startMonthsAgo: 12,
+        currentStatus: 'partial',
+        pendingMonthsAgo: [3],
+      },
+    },
+    {
+      n: 11,
+      name: 'Lara Plaj Daire',
+      city: 'Antalya',
+      district: 'Muratpaşa',
+      ageYears: 4,
+      addressLine: 'Fener Mah. Bülent Ecevit Bul. No: 42 D: 10',
+      kind: 'apartment',
+      status: 'rented',
+      monthlyRentMinor: 19_500_00,
+      duesMinor: 860_00,
+      depositMinor: 39_000_00,
+      paymentDay: 7,
+      notes: '',
+      unitNumber: 'Daire 10',
+      lease: {
+        fullName: 'Emre Yıldız',
+        phone: '+90 539 944 88 36',
+        email: 'emre.yildiz@ornek.local',
+        startMonthsAgo: 10,
+        endInDays: 21,
+        currentStatus: 'paid',
+        partialMonthsAgo: 6,
+      },
+    },
+    {
+      n: 12,
+      name: 'Liman Mahallesi Daire',
+      city: 'Antalya',
+      district: 'Konyaaltı',
+      ageYears: 3,
+      addressLine: 'Liman Mah. Akdeniz Bul. No: 19 D: 3',
+      kind: 'apartment',
+      status: 'vacant',
+      monthlyRentMinor: 18_000_00,
+      duesMinor: 740_00,
+      depositMinor: 36_000_00,
+      paymentDay: 1,
+      notes: 'Eşyasız teslim, kiralama görüşmeleri sürüyor.',
+      unitNumber: 'Daire 3',
+    },
+    {
+      n: 13,
+      name: 'Ataköy Sahil Daire',
+      city: 'İstanbul',
+      district: 'Bakırköy',
+      ageYears: 15,
+      addressLine: 'Ataköy 7-8-9-10. Kısım Mah. Çobançeşme Cad. No: 5 D: 14',
+      kind: 'apartment',
+      status: 'rented',
+      monthlyRentMinor: 23_500_00,
+      duesMinor: 1_650_00,
+      depositMinor: 47_000_00,
+      paymentDay: 9,
+      notes: '',
+      unitNumber: 'Daire 14',
+      lease: {
+        fullName: 'Merve Aslan',
+        phone: '+90 541 155 19 47',
+        email: 'merve.aslan@ornek.local',
+        startMonthsAgo: 13,
+        currentStatus: 'paid',
+      },
+    },
+    {
+      n: 14,
+      name: 'Odunpazarı Taş Ev Daire',
+      city: 'Eskişehir',
+      district: 'Odunpazarı',
+      ageYears: 40,
+      addressLine: 'Paşa Mah. Kurşunlu Camii Sok. No: 16 D: 1',
+      kind: 'apartment',
+      status: 'rented',
+      monthlyRentMinor: 13_500_00,
+      duesMinor: 420_00,
+      depositMinor: 27_000_00,
+      paymentDay: 12,
+      notes: '',
+      unitNumber: 'Daire 1',
+      lease: {
+        fullName: 'Hasan Kurt',
+        phone: '+90 542 266 20 58',
+        email: 'hasan.kurt@ornek.local',
+        startMonthsAgo: 8,
+        currentStatus: 'pending',
+        pendingMonthsAgo: [1, 5],
+      },
+    },
+    {
+      n: 15,
+      name: 'Moda Çarşı Dükkan',
+      city: 'İstanbul',
+      district: 'Kadıköy',
+      ageYears: 20,
+      addressLine: 'Caferağa Mah. Şair Nefi Sok. No: 11',
+      kind: 'shop',
+      status: 'rented',
+      monthlyRentMinor: 34_000_00,
+      duesMinor: 0,
+      depositMinor: 68_000_00,
+      paymentDay: 5,
+      notes: '',
+      unitNumber: 'Dükkan',
+      lease: {
+        fullName: 'Selin Özkan',
+        phone: '+90 543 377 31 69',
+        email: 'selin.ozkan@ornek.local',
+        startMonthsAgo: 15,
+        endInDays: 9,
+        currentStatus: 'paid',
+        partialMonthsAgo: 4,
+      },
+    },
+    {
+      n: 16,
+      name: 'Tunalı Hilmi Dükkan',
+      city: 'Ankara',
+      district: 'Çankaya',
+      ageYears: 17,
+      addressLine: 'Kavaklıdere Mah. Tunalı Hilmi Cad. No: 73',
+      kind: 'shop',
+      status: 'rented',
+      monthlyRentMinor: 42_000_00,
+      duesMinor: 0,
+      depositMinor: 84_000_00,
+      paymentDay: 1,
+      notes: '',
+      unitNumber: 'Dükkan',
+      lease: {
+        fullName: 'Burak Taş',
+        phone: '+90 544 488 42 70',
+        email: 'burak.tas@ornek.local',
+        startMonthsAgo: 19,
+        currentStatus: 'partial',
+        pendingMonthsAgo: [2],
+      },
+    },
+    {
+      n: 17,
+      name: 'Karşıyaka Çarşı Dükkan',
+      city: 'İzmir',
+      district: 'Karşıyaka',
+      ageYears: 14,
+      addressLine: 'Donanmacı Mah. 1717. Sok. No: 8',
+      kind: 'shop',
+      status: 'rented',
+      monthlyRentMinor: 27_500_00,
+      duesMinor: 0,
+      depositMinor: 55_000_00,
+      paymentDay: 3,
+      notes: '',
+      unitNumber: 'Dükkan',
+      lease: {
+        fullName: 'Derya Uçar',
+        phone: '+90 545 599 53 81',
+        email: 'derya.ucar@ornek.local',
+        startMonthsAgo: 6,
+        currentStatus: 'paid',
+        pendingMonthsAgo: [3],
+      },
+    },
+    {
+      n: 18,
+      name: 'Heykel Çarşı Dükkan',
+      city: 'Bursa',
+      district: 'Osmangazi',
+      ageYears: 25,
+      addressLine: 'Reyhan Mah. İnönü Cad. No: 46',
+      kind: 'shop',
+      status: 'rented',
+      monthlyRentMinor: 24_000_00,
+      duesMinor: 0,
+      depositMinor: 48_000_00,
+      paymentDay: 8,
+      notes: '',
+      unitNumber: 'Dükkan',
+      lease: {
+        fullName: 'Kerem Işık',
+        phone: '+90 546 600 64 92',
+        email: 'kerem.isik@ornek.local',
+        startMonthsAgo: 10,
+        currentStatus: 'paid',
+        partialMonthsAgo: 1,
+      },
+    },
+    {
+      n: 19,
+      name: 'Osmanbey Pasaj Dükkan',
+      city: 'İstanbul',
+      district: 'Şişli',
+      ageYears: 30,
+      addressLine: 'Halaskargazi Cad. No: 128 Pasaj İçi No: 6',
+      kind: 'shop',
+      status: 'vacant',
+      monthlyRentMinor: 38_000_00,
+      duesMinor: 1_200_00,
+      depositMinor: 76_000_00,
+      paymentDay: 1,
+      notes: 'Vitrin bakımı sonrası kiraya verilecek.',
+      unitNumber: 'Dükkan',
+    },
+    {
+      n: 20,
+      name: 'Nilüfer Sanayi Dükkan',
+      city: 'Bursa',
+      district: 'Nilüfer',
+      ageYears: 9,
+      addressLine: 'Üçevler Mah. İzmir Yolu Cad. No: 214',
+      kind: 'shop',
+      status: 'renovation',
+      monthlyRentMinor: 26_500_00,
+      duesMinor: 0,
+      depositMinor: 53_000_00,
+      paymentDay: 3,
+      notes: 'Elektrik tesisatı ve zemin yenileniyor.',
+      unitNumber: 'Dükkan',
+      maintenanceNotes: [
+        {
+          id: 'note-seed-3',
+          text: 'Pano ve aydınlatma yenilemesi',
+          done: false,
+          createdAt: `${seedMonthDate(0, 8)}T09:00:00.000Z`,
+        },
+      ],
+    },
+  ];
+
+  const properties: PropertyRecord[] = [];
+  const units: UnitRecord[] = [];
+  const tenants: TenantRecord[] = [];
+  const contracts: ContractRecord[] = [];
+  const rentPeriods: RentPeriodRecord[] = [];
+
+  for (const row of catalog) {
+    const propertyId = seedRecordId('11', row.n);
+    const unitId = seedRecordId('22', row.n);
+    const lease = row.lease;
+    const tenantId = lease ? seedRecordId('33', row.n) : null;
+    const contractId = lease ? seedRecordId('44', row.n) : null;
+    const startDate = lease ? seedMonthDate(lease.startMonthsAgo, 1) : null;
+    const endDate = lease?.endInDays != null ? addDaysIso(today, lease.endInDays) : null;
+
+    properties.push({
+      id: propertyId,
+      name: row.name,
+      city: row.city,
+      district: row.district,
+      ageYears: row.ageYears,
+      version: 1,
+      addressLine: row.addressLine,
+      kind: row.kind,
+      status: row.status,
+      monthlyRentMinor: row.monthlyRentMinor,
+      duesMinor: row.duesMinor,
+      depositMinor: row.depositMinor,
+      paymentDay: row.paymentDay,
+      notes: row.notes,
+      tenantId,
+      tenantName: lease?.fullName ?? null,
+      maintenanceNotes: row.maintenanceNotes ?? [],
+    });
+    units.push({
+      id: unitId,
+      propertyId,
+      unitNumber: row.unitNumber,
+      occupancyStatus: lease ? 'occupied' : 'vacant',
+      version: 1,
+    });
+
+    if (!lease || !tenantId || !contractId || !startDate) continue;
+
+    tenants.push({
+      id: tenantId,
+      fullName: lease.fullName,
+      phone: lease.phone,
+      version: 1,
+      email: lease.email,
+      startDate,
+      endDate,
+      propertyId,
+      propertyName: row.name,
+      monthlyRentMinor: row.monthlyRentMinor,
+    });
+    contracts.push({
+      id: contractId,
+      unitId,
+      tenancyId: tenantId,
+      tenantId,
+      startDate,
+      endDate,
+      monthlyRentMinor: row.monthlyRentMinor,
+      currency: 'TRY',
+      paymentDay: row.paymentDay,
+      lifecycleStatus: 'active',
+      version: 1,
+      increaseMonth: parseYearMonth(startDate)?.month ?? 1,
+      ...(row.n === 1 ? { lastIncreaseYearMonth: seedMonthDate(3, 1).slice(0, 7) } : {}),
+    });
+    rentPeriods.push(
+      ...buildSeedHistory({
+        contractId,
+        startDate,
+        paymentDay: row.paymentDay,
+        amountMinor: row.monthlyRentMinor,
+        currentStatus: lease.currentStatus,
+        ...(lease.partialMonthsAgo != null ? { partialMonthsAgo: lease.partialMonthsAgo } : {}),
+        ...(lease.pendingMonthsAgo ? { pendingMonthsAgo: lease.pendingMonthsAgo } : {}),
+      }),
+    );
+  }
 
   const db: LocalDatabase = {
     version: 3,
@@ -497,257 +1103,15 @@ function buildSeedDb(): LocalDatabase {
       totpEnabled: false,
       accountStatus: 'active',
     },
-    properties: [
-      {
-        id: p1,
-        name: 'Moda Daire 3',
-        city: 'İstanbul',
-        district: 'Kadıköy',
-        ageYears: 12,
-        version: 1,
-        addressLine: 'Caferağa Mah. Moda Cad. No: 14',
-        kind: 'apartment',
-        status: 'rented',
-        monthlyRentMinor: 18_500_00,
-        duesMinor: 1_250_00,
-        depositMinor: 37_000_00,
-        paymentDay: 5,
-        notes: '',
-        tenantId: t1,
-        tenantName: 'Ayşe Yılmaz',
-        maintenanceNotes: [],
-      },
-      {
-        id: p2,
-        name: 'Moda Daire 7',
-        city: 'İstanbul',
-        district: 'Kadıköy',
-        ageYears: 12,
-        version: 1,
-        addressLine: 'Caferağa Mah. Moda Cad. No: 14',
-        kind: 'apartment',
-        status: 'vacant',
-        monthlyRentMinor: 16_000_00,
-        duesMinor: 1_250_00,
-        depositMinor: 32_000_00,
-        paymentDay: 1,
-        notes: 'Boş daire, ilan hazırlanacak.',
-        tenantId: null,
-        tenantName: null,
-        maintenanceNotes: [],
-      },
-      {
-        id: p3,
-        name: 'Çankaya Daire',
-        city: 'Ankara',
-        district: 'Çankaya',
-        ageYears: 5,
-        version: 1,
-        addressLine: 'Yıldız Mah. 1012. Sok. No: 8',
-        kind: 'apartment',
-        status: 'rented',
-        monthlyRentMinor: 22_000_00,
-        duesMinor: 900_00,
-        depositMinor: 44_000_00,
-        paymentDay: 10,
-        notes: '',
-        tenantId: t2,
-        tenantName: 'Mehmet Demir',
-        maintenanceNotes: [
-          {
-            id: 'note-seed-1',
-            text: 'Kombi bakımı planlandı',
-            done: false,
-            createdAt: `${seedMonthDate(0, 12)}T09:00:00.000Z`,
-          },
-        ],
-      },
-      {
-        id: p4,
-        name: 'Karşıyaka Dükkan',
-        city: 'İzmir',
-        district: 'Karşıyaka',
-        ageYears: 8,
-        version: 1,
-        addressLine: 'Bostanlı Mah. Cemal Gürsel Cad. No: 21',
-        kind: 'shop',
-        status: 'renovation',
-        monthlyRentMinor: 28_000_00,
-        duesMinor: 0,
-        depositMinor: 56_000_00,
-        paymentDay: 3,
-        notes: 'Vitrin ve zemin yenileniyor.',
-        tenantId: null,
-        tenantName: null,
-        maintenanceNotes: [
-          {
-            id: 'note-seed-2',
-            text: 'Vitrin camı değişimi',
-            done: false,
-            createdAt: `${seedMonthDate(1, 2)}T09:00:00.000Z`,
-          },
-        ],
-      },
-      {
-        id: p5,
-        name: 'Beşiktaş Daire',
-        city: 'İstanbul',
-        district: 'Beşiktaş',
-        ageYears: 9,
-        version: 1,
-        addressLine: 'Sinanpaşa Mah. Şair Nedim Cad. No: 6',
-        kind: 'apartment',
-        status: 'vacant',
-        monthlyRentMinor: 24_000_00,
-        duesMinor: 1_800_00,
-        depositMinor: 48_000_00,
-        paymentDay: 1,
-        notes: 'Boyası yeni bitti, ilan hazır.',
-        tenantId: null,
-        tenantName: null,
-        maintenanceNotes: [],
-      },
-      {
-        id: p6,
-        name: 'Muratpaşa Daire',
-        city: 'Antalya',
-        district: 'Muratpaşa',
-        ageYears: 6,
-        version: 1,
-        addressLine: 'Fener Mah. Bülent Ecevit Bul. No: 42',
-        kind: 'apartment',
-        status: 'rented',
-        monthlyRentMinor: 19_500_00,
-        duesMinor: 750_00,
-        depositMinor: 39_000_00,
-        paymentDay: 7,
-        notes: '',
-        tenantId: t3,
-        tenantName: 'Zeynep Kaya',
-        maintenanceNotes: [],
-      },
-    ],
-    units: [
-      { id: u1, propertyId: p1, unitNumber: 'Daire 3', occupancyStatus: 'occupied', version: 1 },
-      { id: u2, propertyId: p2, unitNumber: 'Daire 7', occupancyStatus: 'vacant', version: 1 },
-      { id: u3, propertyId: p3, unitNumber: 'Blok B / 12', occupancyStatus: 'occupied', version: 1 },
-      { id: u4, propertyId: p4, unitNumber: 'Dükkan', occupancyStatus: 'vacant', version: 1 },
-      { id: u5, propertyId: p5, unitNumber: 'Daire 6', occupancyStatus: 'vacant', version: 1 },
-      { id: u6, propertyId: p6, unitNumber: 'Daire 4', occupancyStatus: 'occupied', version: 1 },
-    ],
-    tenants: [
-      {
-        id: t1,
-        fullName: 'Ayşe Yılmaz',
-        phone: '+90 532 000 11 22',
-        version: 1,
-        email: 'ayse@ornek.local',
-        startDate: `${year - 1}-01-01`,
-        endDate: null,
-        propertyId: p1,
-        propertyName: 'Moda Daire 3',
-        monthlyRentMinor: 18_500_00,
-      },
-      {
-        id: t2,
-        fullName: 'Mehmet Demir',
-        phone: '+90 533 000 33 44',
-        version: 1,
-        email: 'mehmet@ornek.local',
-        startDate: `${year - 1}-06-01`,
-        endDate: endingSoon,
-        propertyId: p3,
-        propertyName: 'Çankaya Daire',
-        monthlyRentMinor: 22_000_00,
-      },
-      {
-        id: t3,
-        fullName: 'Zeynep Kaya',
-        phone: '+90 534 000 55 66',
-        version: 1,
-        email: 'zeynep@ornek.local',
-        startDate: seedMonthDate(8, 1),
-        endDate: null,
-        propertyId: p6,
-        propertyName: 'Muratpaşa Daire',
-        monthlyRentMinor: 19_500_00,
-      },
-    ],
-    contracts: [
-      {
-        id: c1,
-        unitId: u1,
-        tenancyId: t1,
-        tenantId: t1,
-        startDate: `${year - 1}-01-01`,
-        endDate: null,
-        monthlyRentMinor: 18_500_00,
-        currency: 'TRY',
-        paymentDay: 5,
-        lifecycleStatus: 'active',
-        version: 1,
-        increaseMonth: 1,
-        lastIncreaseYearMonth: seedMonthDate(3, 1).slice(0, 7),
-      },
-      {
-        id: c2,
-        unitId: u3,
-        tenancyId: t2,
-        tenantId: t2,
-        startDate: `${year - 1}-06-01`,
-        endDate: endingSoon,
-        monthlyRentMinor: 22_000_00,
-        currency: 'TRY',
-        paymentDay: 10,
-        lifecycleStatus: 'active',
-        version: 1,
-        increaseMonth: 6,
-      },
-      {
-        id: c3,
-        unitId: u6,
-        tenancyId: t3,
-        tenantId: t3,
-        startDate: seedMonthDate(8, 1),
-        endDate: null,
-        monthlyRentMinor: 19_500_00,
-        currency: 'TRY',
-        paymentDay: 7,
-        lifecycleStatus: 'active',
-        version: 1,
-        increaseMonth: Number.parseInt(seedMonthDate(8, 1).slice(5, 7), 10),
-      },
-    ],
-    rentPeriods: [
-      ...buildSeedHistory({
-        contractId: c1,
-        startDate: `${year - 1}-01-01`,
-        paymentDay: 5,
-        amountMinor: 18_500_00,
-        currentStatus: 'paid',
-        partialMonthsAgo: 2,
-      }),
-      ...buildSeedHistory({
-        contractId: c2,
-        startDate: `${year - 1}-06-01`,
-        paymentDay: 10,
-        amountMinor: 22_000_00,
-        currentStatus: 'pending',
-        pendingMonthsAgo: [1],
-      }),
-      ...buildSeedHistory({
-        contractId: c3,
-        startDate: seedMonthDate(8, 1),
-        paymentDay: 7,
-        amountMinor: 19_500_00,
-        currentStatus: 'paid',
-        partialMonthsAgo: 4,
-      }),
-    ],
+    properties,
+    units,
+    tenants,
+    contracts,
+    rentPeriods,
     expenses: [
       {
         id: 'exp-seed-1',
-        propertyId: p1,
+        propertyId: seedRecordId('11', 1),
         category: 'Bakım',
         title: 'Kombi bakımı',
         amountMinor: 2_500_00,
@@ -756,16 +1120,16 @@ function buildSeedDb(): LocalDatabase {
       },
       {
         id: 'exp-seed-2',
-        propertyId: p4,
+        propertyId: seedRecordId('11', 9),
         category: 'Tadilat',
-        title: 'Vitrin yenileme',
-        amountMinor: 18_000_00,
+        title: 'Banyo seramik yenileme',
+        amountMinor: 28_000_00,
         date: seedMonthDate(1, 10),
-        note: 'Devam ediyor',
+        note: 'Tadilat devam ediyor',
       },
       {
         id: 'exp-seed-3',
-        propertyId: p1,
+        propertyId: seedRecordId('11', 1),
         category: 'Sigorta',
         title: 'DASK poliçesi',
         amountMinor: 1_850_00,
@@ -774,7 +1138,7 @@ function buildSeedDb(): LocalDatabase {
       },
       {
         id: 'exp-seed-4',
-        propertyId: p3,
+        propertyId: seedRecordId('11', 5),
         category: 'Vergi',
         title: 'Emlak vergisi 2. taksit',
         amountMinor: 3_200_00,
@@ -783,7 +1147,7 @@ function buildSeedDb(): LocalDatabase {
       },
       {
         id: 'exp-seed-5',
-        propertyId: p6,
+        propertyId: seedRecordId('11', 11),
         category: 'Bakım',
         title: 'Klima bakımı',
         amountMinor: 1_400_00,
@@ -792,16 +1156,16 @@ function buildSeedDb(): LocalDatabase {
       },
       {
         id: 'exp-seed-6',
-        propertyId: p4,
+        propertyId: seedRecordId('11', 20),
         category: 'Tadilat',
         title: 'Zemin kaplama',
-        amountMinor: 9_500_00,
+        amountMinor: 16_500_00,
         date: seedMonthDate(0, 6),
-        note: 'Bu ay',
+        note: 'Sanayi dükkanı',
       },
       {
         id: 'exp-seed-7',
-        propertyId: p2,
+        propertyId: seedRecordId('11', 2),
         category: 'Diğer',
         title: 'İlan fotoğraf çekimi',
         amountMinor: 1_200_00,
@@ -810,16 +1174,16 @@ function buildSeedDb(): LocalDatabase {
       },
       {
         id: 'exp-seed-8',
-        propertyId: p3,
-        category: 'Bakım',
-        title: 'Asansör aidat farkı',
-        amountMinor: 950_00,
-        date: seedMonthDate(6, 18),
-        note: '',
+        propertyId: seedRecordId('11', 5),
+        category: 'Diğer',
+        title: 'Site aidatı',
+        amountMinor: 1_100_00,
+        date: seedMonthDate(0, 8),
+        note: 'Bu ay aidat',
       },
       {
         id: 'exp-seed-9',
-        propertyId: p1,
+        propertyId: seedRecordId('11', 1),
         category: 'Vergi',
         title: 'Emlak vergisi 1. taksit',
         amountMinor: 2_750_00,
@@ -828,12 +1192,66 @@ function buildSeedDb(): LocalDatabase {
       },
       {
         id: 'exp-seed-10',
-        propertyId: p6,
+        propertyId: seedRecordId('11', 11),
         category: 'Sigorta',
         title: 'Konut sigortası',
         amountMinor: 1_650_00,
         date: seedMonthDate(7, 9),
         note: '',
+      },
+      {
+        id: 'exp-seed-11',
+        propertyId: seedRecordId('11', 4),
+        category: 'Diğer',
+        title: 'Apartman aidatı',
+        amountMinor: 2_400_00,
+        date: seedMonthDate(1, 5),
+        note: 'İki aylık aidat',
+      },
+      {
+        id: 'exp-seed-12',
+        propertyId: seedRecordId('11', 9),
+        category: 'Tadilat',
+        title: 'Mutfak dolabı ve tezgâh',
+        amountMinor: 22_400_00,
+        date: seedMonthDate(0, 11),
+        note: 'Tadilat',
+      },
+      {
+        id: 'exp-seed-13',
+        propertyId: seedRecordId('11', 15),
+        category: 'Bakım',
+        title: 'Kepenk motor bakımı',
+        amountMinor: 1_850_00,
+        date: seedMonthDate(2, 18),
+        note: '',
+      },
+      {
+        id: 'exp-seed-14',
+        propertyId: seedRecordId('11', 13),
+        category: 'Bakım',
+        title: 'Su tesisatı kaçağı',
+        amountMinor: 3_750_00,
+        date: seedMonthDate(1, 21),
+        note: 'Banyo hattı',
+      },
+      {
+        id: 'exp-seed-15',
+        propertyId: seedRecordId('11', 20),
+        category: 'Tadilat',
+        title: 'Elektrik panosu yenileme',
+        amountMinor: 12_800_00,
+        date: seedMonthDate(0, 9),
+        note: 'Devam ediyor',
+      },
+      {
+        id: 'exp-seed-16',
+        propertyId: seedRecordId('11', 16),
+        category: 'Diğer',
+        title: 'Çarşı aidatı',
+        amountMinor: 1_650_00,
+        date: seedMonthDate(0, 3),
+        note: 'Ortak gider',
       },
     ],
   };
@@ -1157,81 +1575,98 @@ export async function ensureLocalDatabase(): Promise<LocalDatabase> {
   if (dbCache) return dbCache;
   if (initPromise) return initPromise;
   initPromise = (async () => {
-    if (cloudBridge) {
-      try {
-        const remote = await cloudBridge.pull();
-        if (remote && databaseHasPortfolio(remote)) {
-          const migrated = migrateDb(remote);
-          dbCache = migrated;
-          await setAppStorageItem(storageKey(), JSON.stringify(migrated));
-          return migrated;
+    try {
+      if (cloudBridge) {
+        const userCache = await loadLocalSnapshot(storageKey());
+        try {
+          const remote = await cloudBridge.pull();
+          if (remote && databaseHasPortfolio(remote)) {
+            const migratedRemote = migrateDb(remote);
+            if (userCache && databaseHasPortfolio(userCache)) {
+              const merged = mergeLocalAndCloud(userCache, migratedRemote);
+              dbCache = merged;
+              await setAppStorageItem(storageKey(), JSON.stringify(merged));
+              if (portfolioFingerprint(merged) !== portfolioFingerprint(migratedRemote)) {
+                try {
+                  await cloudBridge.push(merged);
+                } catch {
+                  /* Yerel birleşik kayıt korunur; bulut sonra yazılır. */
+                }
+              }
+              return merged;
+            }
+            dbCache = migratedRemote;
+            await setAppStorageItem(storageKey(), JSON.stringify(migratedRemote));
+            return migratedRemote;
+          }
+          if (remote) {
+            if (userCache && databaseHasPortfolio(userCache)) {
+              dbCache = userCache;
+              try {
+                await cloudBridge.push(userCache);
+              } catch {
+                /* Çevrimdışı önbellek kullanılmaya devam eder. */
+              }
+              return userCache;
+            }
+            const anonymous = await loadLocalSnapshot(DB_KEY);
+            if (anonymous && databaseHasPortfolio(anonymous)) {
+              dbCache = anonymous;
+              await persist(anonymous, false);
+              return anonymous;
+            }
+            const emptyRemote = migrateDb(remote);
+            dbCache = emptyRemote;
+            await setAppStorageItem(storageKey(), JSON.stringify(emptyRemote));
+            return emptyRemote;
+          }
+        } catch {
+          const cached = userCache ?? (await loadLocalSnapshot(storageKey()));
+          if (cached) {
+            dbCache = cached;
+            return cached;
+          }
         }
-        if (remote) {
-          const userCache = await loadLocalSnapshot(storageKey());
-          if (userCache && databaseHasPortfolio(userCache)) {
-            dbCache = userCache;
+
+        if (userCache) {
+          dbCache = userCache;
+          if (databaseHasPortfolio(userCache)) {
             try {
               await cloudBridge.push(userCache);
             } catch {
               /* Çevrimdışı önbellek kullanılmaya devam eder. */
             }
-            return userCache;
           }
-          const anonymous = await loadLocalSnapshot(DB_KEY);
-          if (anonymous && databaseHasPortfolio(anonymous)) {
-            dbCache = anonymous;
-            await persist(anonymous, false);
-            return anonymous;
-          }
-          const emptyRemote = migrateDb(remote);
-          dbCache = emptyRemote;
-          await setAppStorageItem(storageKey(), JSON.stringify(emptyRemote));
-          return emptyRemote;
+          return userCache;
         }
-      } catch {
-        const cached = await loadLocalSnapshot(storageKey());
-        if (cached) {
-          dbCache = cached;
-          return cached;
+
+        const anonymous = await loadLocalSnapshot(DB_KEY);
+        if (anonymous && databaseHasPortfolio(anonymous)) {
+          dbCache = anonymous;
+          await persist(anonymous, false);
+          return anonymous;
         }
+
+        const empty = buildEmptyDb();
+        dbCache = empty;
+        await setAppStorageItem(storageKey(), JSON.stringify(empty));
+        return empty;
       }
 
-      const userCache = await loadLocalSnapshot(storageKey());
-      if (userCache) {
-        dbCache = userCache;
-        if (databaseHasPortfolio(userCache)) {
-          try {
-            await cloudBridge.push(userCache);
-          } catch {
-            /* Çevrimdışı önbellek kullanılmaya devam eder. */
-          }
-        }
-        return userCache;
+      const local = await loadLocalSnapshot(DB_KEY);
+      if (local) {
+        dbCache = local;
+        await setAppStorageItem(DB_KEY, JSON.stringify(local));
+        return local;
       }
-
-      const anonymous = await loadLocalSnapshot(DB_KEY);
-      if (anonymous && databaseHasPortfolio(anonymous)) {
-        dbCache = anonymous;
-        await persist(anonymous, false);
-        return anonymous;
-      }
-
       const empty = buildEmptyDb();
       dbCache = empty;
-      await setAppStorageItem(storageKey(), JSON.stringify(empty));
+      await setAppStorageItem(DB_KEY, JSON.stringify(empty));
       return empty;
+    } catch (err) {
+      initPromise = null;
+      throw err;
     }
-
-    const local = await loadLocalSnapshot(DB_KEY);
-    if (local) {
-      dbCache = local;
-      await setAppStorageItem(DB_KEY, JSON.stringify(local));
-      return local;
-    }
-    const empty = buildEmptyDb();
-    dbCache = empty;
-    await setAppStorageItem(DB_KEY, JSON.stringify(empty));
-    return empty;
   })();
   return initPromise;
 }
@@ -1255,6 +1690,13 @@ export async function resetLocalDatabase(): Promise<void> {
 
 export async function loadLocalSampleData(): Promise<void> {
   const current = await ensureLocalDatabase();
+  if (databaseHasPortfolio(current)) {
+    throw new Error(
+      cloudBridge
+        ? 'Sunum portföyü yalnızca portföy boşken yüklenebilir. Oturum açıkken yükleme bulut kayıtlarını da değiştirir.'
+        : 'Sunum portföyü yalnızca portföy boşken yüklenebilir.',
+    );
+  }
   const seeded = buildSeedDb();
   seeded.profile = current.profile;
   dbCache = seeded;
@@ -2374,10 +2816,26 @@ function applyAbsoluteRentStatus(
 }
 
 export async function getLocalPanelSummary(): Promise<PanelSummary> {
-  const db = await ensureLocalDatabase();
-  syncDerivedFields(db);
-  await persist(db, false);
-  return computePanel(db);
+  try {
+    const db = await ensureLocalDatabase();
+    syncDerivedFields(db);
+    return computePanel(db);
+  } catch {
+    try {
+      const fallback =
+        dbCache ??
+        (await loadLocalSnapshot(storageKey())) ??
+        (await loadLocalSnapshot(DB_KEY)) ??
+        buildEmptyDb();
+      dbCache = fallback;
+      syncDerivedFields(fallback);
+      return computePanel(fallback);
+    } catch {
+      const empty = buildEmptyDb();
+      dbCache = empty;
+      return computePanel(empty);
+    }
+  }
 }
 
 export async function listLocalLifecycleAlerts(): Promise<LifecycleAlert[]> {
